@@ -28,8 +28,10 @@ Since 2026-12-06 20:53:57 UTC, all three tablets run:
   while the tablet plays audio.
 
 The round 2 report recommended the balanced manifest (effective 0.65).
-The owner chose the high-recall one because, for now, missed wake words
-matter more to them than false wakes. In the final evaluation the
+The owner asked for the fixed model with the high-recall manifest instead;
+no reason was recorded with that instruction. For context only: at the
+start of the investigation the owner had said that missed wake words
+concerned them more than false wakes for now. In the final evaluation the
 high-recall point had the highest recall of the three (95.6% on the old
 holdout, 100% on the fresh clips) and the most public false accepts (0.89
 an hour on both locked streams, against 0.48 for balanced and 0.55 for the
@@ -38,8 +40,9 @@ old stock setting); see [final evaluation](round-2-final-evaluation.md).
 
 What it means for Wakewright's data:
 
-- Every clip recorded since 17:15:49 UTC on 2026-12-06 was selected by a
-  fine-tuned model, not by stock, and since 20:53:57 UTC by `E5` at
+- Every clip recorded since 2026-12-06 17:13:10 UTC on Office, and since
+  17:15:49 UTC on Kitchen and Bedroom, was selected by a fine-tuned model,
+  not by stock, and since 20:53:57 UTC by `E5` at
   0.58. Clips before and after are different populations.
 - The near-miss line is now 0.75 × 0.580 = 0.435 (0.41 during playback),
   lower than before, so more quiet attempts are recorded.

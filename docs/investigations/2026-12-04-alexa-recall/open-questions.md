@@ -13,14 +13,15 @@ deployed model is `E5_clean_soup_tau2` at the high-recall setting
   been analysed.
 - **Conversational false wakes.** On read speech the round 2 model
   false-fires about 3.5 times as often as the stock model at its old
-  setting (balanced point; the deployed high-recall point is higher, 0.98
-  an hour on Role 4B speech).
+  setting at the balanced point, and about 7.5 times as often at the
+  deployed high-recall point (0.98 against 0.13 an hour on Role 4B
+  speech).
 - **Absolute miss rates.** Every clip so far was selected by a model
   scoring at least 75% of its cutoff. An "Alexa" that scored lower left no
   trace, under stock or under the new model.
 - **The uncertain clips.** The round 2 model's (and round 1's retrained
   models') remaining holdout losses are all among the 15 clips the judges
-  disagreed on, 6 of them Office's. Whether those clips contain "Alexa" is
+  disagreed on; 6 of those 15 are Office's. Whether those clips contain "Alexa" is
   unknown, and the owner has ruled out relabelling them by hand.
 - **Office.** Dev Office recall was 89.8% against stock's 96.3% (36
   clips), old-holdout Office 76.9% (13 clips, all misses uncertain), and
@@ -31,6 +32,9 @@ deployed model is `E5_clean_soup_tau2` at the high-recall setting
   one commit, and the offline runtime differs from the tablets'.
 - **Bedroom's zero gaps and the clipping** found in the audio audit: their
   causes, and whether lowering gain on Kitchen and Office helps.
+- **Remote access to the GPU PC.** Access set up from the dev VM for the
+  training work is still in place; whether to keep it is an open question
+  for the owner.
 - **Whether the cached probabilities reproduce the final results.** The
   final reviewer verified the report against the results file but could
   not recompute the results from the caches.
@@ -43,7 +47,8 @@ In rough order of value:
    clips under `E5` at 0.58 and look at fired no clips (false wakes per
    tablet-day, by tablet and by what was playing) and at near misses.
    Remember these clips are selected by `E5`, not stock, so compare them
-   with clips from before 17:15 UTC on 2026-12-06 only with care.
+   with clips from before 17:13 UTC (Office) or 17:15 UTC (Kitchen and
+   Bedroom) on 2026-12-06 only with care.
 2. **If conversational false wakes appear,** switch to the low-FA or
    balanced manifest ([deployment](deployment.md#manifests-and-cutoff-maths)):
    upload it as `alexa.json` and restart the apps.
@@ -87,5 +92,9 @@ exact file that ships (or deploying a fold-model ensemble).
 - A combined three-seed microWakeWord file from a community trainer.
 - Context-aware sensitivity (for example lowering Fine-tune while media
   plays, through Home Assistant), suggested by the plan reviewer.
+- A two-branch model inside one file (to get two operating points from
+  one slot): the round 2 plan reviewer pointed out that one output cannot
+  reproduce two cutoffs and windows and would inherit both branches' false
+  accepts, so it was not built.
 - Leave-one-tablet-out evaluation, also suggested; not found in the
   records.

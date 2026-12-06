@@ -26,7 +26,10 @@ experiment repository: `4ac9fbb`, `72c67e2` (increment 1), `3931129`
   kernel 5, stride 3, 32 filters; depthwise kernels 5, 9, 13 and 21;
   pointwise 64 × 4 with batch normalisation folded into the bias; a stream
   of 5 frames flattened to 320; one dense output). One XNNPACK delegate
-  partition, with only `QUANTIZE` outside it; no `SPLIT_V`.
+  partition, with only `QUANTIZE` outside it; no `SPLIT_V`. The round 2
+  plan, checker and report count 45 operations; one early round 2 note and
+  the round 1 Track C review count 46, a difference the sources do not
+  resolve (probably counting the delegate or a subgraph).
 - 16 of the 21 dev near-miss yes clips happened during kiosk playback, and
   18 of 21 on Kitchen.
 - Loud clips nearly saturate the first convolution (387 against a ceiling
@@ -75,15 +78,16 @@ had ruled it out.
 
 ## Increment 0: disjoint negative audio and a locked harness
 
-Public audio was split into four roles with no speaker, file or checksum
+Public audio was split into four roles (the planned mining role 2 was
+folded into role 1, and role 4 split into 4A and 4B) with no speaker, file or checksum
 overlap, checked against round 1's list:
 
-| Role | Hours | Content                                                                                                                                           | Used for                                 |
-| ---- | ----- | ------------------------------------------------------------------------------------------------------------------------------------------------- | ---------------------------------------- |
-| 1    | -     | the public microWakeWord negative feature sets (speech, dinner party, no speech): entries with index mod 10 ≠ 0                                   | training and hard-negative mining        |
-| 3    | 19.97 | speech 7.97 h (LibriSpeech test-clean, MUSAN us-gov), TV-like 6.00 h (synthetic mixes), music 4.00 h (all five MUSAN music folders), noise 2.00 h | choosing settings on dev and calibration |
-| 4A   | 4.5   | round 1's exact stream                                                                                                                            | locked; comparison with round 1          |
-| 4B   | 49.52 | speech 15.30 h (LibriSpeech test-other), TV-like 15.00 h, music 15.00 h, noise 4.22 h (MUSAN)                                                     | locked; final false-accept test          |
+| Role | Hours | Content                                                                                                                                                                                                                 | Used for                                 |
+| ---- | ----- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ---------------------------------------- |
+| 1    | -     | the public microWakeWord negative feature sets (speech, dinner party, no speech): entries with index mod 10 ≠ 0                                                                                                         | training and hard-negative mining        |
+| 3    | 19.97 | speech 7.97 h (LibriSpeech test-clean and dev-other), TV-like 6.00 h (synthetic mixes of LibriSpeech dev-other and MUSAN us-gov speech with music and noise), music 4.00 h (all five MUSAN music folders), noise 2.00 h | choosing settings on dev and calibration |
+| 4A   | 4.5   | round 1's exact stream                                                                                                                                                                                                  | locked; comparison with round 1          |
+| 4B   | 49.52 | speech 15.30 h (LibriSpeech test-other and MUSAN us-gov), TV-like 15.00 h (same sources mixed with music and noise), music 15.00 h, noise 4.22 h (MUSAN)                                                                | locked; final false-accept test          |
 
 All streams are levelled to round 1's -29.7 dBFS. On Role 4B one event is
 0.02 FA/h. A 200-slice pool of 1.5-second non-silent Role 3 segments
@@ -150,7 +154,8 @@ or zeroed gradients on each channel's largest weight. Both were fixed.
 Six recipes retrained only the final dense layer (321 parameters) on exact
 int8 features, each patched into stock. On Role 3 (dev, out of fold) the
 best head gained a little: at ≤ 1.0 FA/h 90.0% against stock's 87.6%; at
-≤ 2.0 97.4% against 96.5%, with household rejection up 10-15 points. TV
+≤ 2.0 97.4% against 96.5%, with household rejection up (49.1% against 37.2% at ≤ 1.5; 10-15 points
+in the trainer's own dinner-party diagnostic). TV
 false accepts barely moved. Conclusion: a frozen backbone is not enough;
 the convolutions had to be trained.
 
@@ -179,21 +184,24 @@ the convolutions had to be trained.
 - **Soup:** the weight average of three seeds, within each fold for
   out-of-fold scoring and over all folds for the deployable file.
 
-Recipes: `E1_bal` (balanced negatives and distillation), `E2_tight`
-(stronger pull to stock, more negative weight), `E4_pos2` (E1 with real
-positives doubled; added after the first fold showed E1 and E2 settling at
-low cutoffs), `E3_pos_only` (E4 without real household negatives, as a
-control). Recipe choice was adaptive (E4 was added after seeing fold 0),
+Recipes: `E1_bal` (real household negatives at weight 0.5; distillation
+weight 2.0 on speech negatives and 0.3 on dinner-party and no-speech
+negatives; L2 pull 1e-4), `E2_tight` (L2 pull 4e-4; speech distillation
+5.0; dinner-party and no-speech negatives weighted twice, distillation
+0.5), `E4_pos2` (E1 with real positives at weight 2 and synthetic at 1;
+added after the first fold showed E1 and E2 settling at low cutoffs and E2
+capping at 96.7% recall), `E3_pos_only` (E4 with real household negatives
+at weight 0, as a control). Recipe choice was adaptive (E4 was added after seeing fold 0),
 but all three land within about 0.6 points at four-fold out-of-fold.
 
 `E4_pos2` soup on Role 3 (dev, out of fold):
 
-| Role 3 budget | Stock cold / primed (setting) | `E4_pos2` soup cold / primed (setting, manifest) | Near misses of 21 | Rejection (stock) | Paired difference vs stock, cold [95% CI] |
-| ------------- | ----------------------------- | ------------------------------------------------ | ----------------- | ----------------- | ----------------------------------------- |
-| ≤ 0.5         | 73.3% / 71.0% (0.95 / 1)      | 98.1% / 97.4% (0.75 / 5, 0.893)                  | 19.7              | 90.5% (80.9%)     | +24.8 [+18.1, +31.4]                      |
-| ≤ 1.0         | 87.6% / 84.7% (0.82 / 3)      | 98.9% / 98.7% (0.50 / 3, 0.595)                  | 20.0              | 72.9% (54.2%)     | +11.3 [+7.6, +15.6]                       |
-| ≤ 1.5         | 93.8% / 92.0% (0.77 / 1)      | 99.2% / 98.9% (0.55 / 1, 0.655)                  | 20.0              | 72.5% (37.2%)     | +5.4 [+3.0, +8.4]                         |
-| ≤ 2.0         | 96.5% / 94.3% (0.71 / 2)      | 99.3% / 99.0% (0.30 / 2, 0.357)                  | 20.0              | 47.2% (26.9%)     | +2.8 [+1.1, +4.6]                         |
+| Role 3 budget | Stock cold / primed (setting) | `E4_pos2` soup cold / primed (setting, manifest at Very +3) | Near misses of 21 | Rejection (stock) | Paired difference vs stock, cold [95% CI] |
+| ------------- | ----------------------------- | ----------------------------------------------------------- | ----------------- | ----------------- | ----------------------------------------- |
+| ≤ 0.5         | 73.3% / 71.0% (0.95 / 1)      | 98.1% / 97.4% (0.75 / 5, 0.893)                             | 19.7              | 90.5% (80.9%)     | +24.8 [+18.1, +31.4]                      |
+| ≤ 1.0         | 87.6% / 84.7% (0.82 / 3)      | 98.9% / 98.7% (0.50 / 3, 0.595)                             | 20.0              | 72.9% (54.2%)     | +11.3 [+7.6, +15.6]                       |
+| ≤ 1.5         | 93.8% / 92.0% (0.77 / 1)      | 99.2% / 98.9% (0.55 / 1, 0.655)                             | 20.0              | 72.5% (37.2%)     | +5.4 [+3.0, +8.4]                         |
+| ≤ 2.0         | 96.5% / 94.3% (0.71 / 2)      | 99.3% / 99.0% (0.30 / 2, 0.357)                             | 20.0              | 47.2% (26.9%)     | +2.8 [+1.1, +4.6]                         |
 
 Two problems were visible already: the scores were nearly bimodal (95% of
 primed yes replays at 0.90 or above, 77% of no replays below 0.10), so the
@@ -295,7 +303,7 @@ misses.
 
 The all-folds file's Role 3 FA/h at the same settings (0.40, 0.90, 1.35,
 1.90) matches the fold mean (0.43, 0.90, 1.48, 1.83), so the shipped file
-behaves like the measured ones. (A ledger entry quotes 0.50 / 0.75 / 1.35
+behaves like the measured ones. (An orchestration-ledger entry quotes 0.50 / 0.75 / 1.35
 / 2.05 for it; those are the untempered soup's figures.)
 
 ### The cold-start battery
@@ -312,8 +320,10 @@ below the operating cutoffs (0.54-0.72), not a transient.
 ### Known costs, not fixed
 
 - **Office low-pass.** On the full Role 3 stream passed through a 3.4 kHz
-  low-pass, `E5`'s FA/h rises (0.40 to 0.70 at ≤ 0.5, mostly speech), while
-  stock's falls. The table matches the level drop but not the full shape of
+  low-pass, the shipped all-folds τ = 2 file's FA/h rises from 0.40 to 0.80
+  at 0.72 / 5, 0.90 to 1.20 at 0.65 / 5 and 1.35 to 1.75 at the deployed
+  0.58 / 5, mostly on speech and TV-like audio, while stock's falls (0.45 to
+  0.30). (The untempered out-of-fold soup goes from 0.40 to 0.70 at ≤ 0.5.) The table matches the level drop but not the full shape of
   Office audio. A next step, not run: pass positives through the same table
   at the same rate.
 - **Office recall on dev.** At ≤ 1.0, Office is 89.8% for `E5` against

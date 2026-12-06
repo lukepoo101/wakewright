@@ -40,17 +40,25 @@ service or external API.
   model's own weights, written back into a byte-for-byte copy of its file,
   produced `E5_clean_soup_tau2`. In a pre-registered one-shot evaluation it
   had clearly higher recall than the stock model at the same public
-  false-accept rate. Against round 1's tuned settings it had 2.4-3.6 times
-  fewer false accepts on 49.5 hours of public audio, with recall that
-  could not be told apart on all labels and was higher on clips the judges
-  agreed on. It does false-fire about 3.5 times as often as the current
-  stock setting on read speech ([round 2 method](round-2-method.md),
+  false-accept rate. At the recommended balanced setting (0.65), against
+  round 1's tuned settings it had 2.4-3.6 times fewer false accepts on
+  49.5 hours of public audio and higher recall on clips the judges agreed
+  on; on all labels its recall in the old holdout week was 0.6-3.5 points
+  lower, with intervals spanning zero. At that setting it false-fires about
+  3.5 times as often as the old stock setting on read speech. At the
+  deployed high-recall setting (0.58) the overall gain over tuned stock is
+  smaller, 1.3-2.0 times fewer false accepts with intervals overlapping
+  Fine-tune +10's, and read-speech false accepts are about 7.5 times the
+  old stock setting's (0.98 against 0.13 an hour)
+  ([round 2 method](round-2-method.md),
   [final evaluation](round-2-final-evaluation.md)).
 - **What runs now.** Since 2026-12-06 20:53 UTC all three tablets run
   `E5_clean_soup_tau2` with the **high-recall** manifest (effective
   cutoff 0.58), not the balanced one the report recommended (0.65). The
-  owner chose it because, for now, missed wake words matter more to them
-  than false wakes. No field data from after that change has been analysed
+  owner asked for the fixed model at high recall; no reason was recorded
+  with that instruction. (At the start of the investigation the owner had
+  said missed wake words concerned them more than false wakes for now.)
+  No field data from after that change has been analysed
   ([deployment](deployment.md)).
 
 ## What is deployed now
@@ -103,7 +111,7 @@ Read with these caveats:
   on recall. The household "no" clips are stock's own mistakes, which
   favours any other model on false wakes, so this table leaves them out.
 - All of the round 2 model's misses in the old holdout are among the 15
-  clips the judges disagreed on, 6 of them from Office.
+  clips the judges disagreed on; 6 of those 15 clips are from Office.
 - Public audio is not household audio. The real household false-wake rate
   of the deployed model is unknown.
 

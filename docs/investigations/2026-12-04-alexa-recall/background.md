@@ -24,7 +24,8 @@ near miss.
 | Collection session             | 24 clips, one session on Office on 2026-11-18, at Fine-tune +10 |
 | Recorded during kiosk playback | 310 of the 905 microWakeWord "Alexa" clips                      |
 
-Every clip was recorded at "Very sensitive". Fine-tune was +3 on 734
+Every clip with recorded settings (977 of 999) was recorded at "Very
+sensitive". Fine-tune was +3 on 734
 clips, 0 on 219 and +10 on the 24 session clips, so the recorded
 thresholds vary: 0.756 and 0.711 (Fine-tune +3, normal and during
 playback), 0.81 and 0.765 (Fine-tune 0), 0.63 and 0.585 (+10).

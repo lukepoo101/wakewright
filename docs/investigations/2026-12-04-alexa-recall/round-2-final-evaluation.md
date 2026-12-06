@@ -226,14 +226,14 @@ against Fine-tune +10, +0.3 [-4.4, +4.5] cold.
 
 Primary point, cold / primed:
 
-| Set         | Tablet  | Yes / no | Recall           | Rejection    | Stock 0.820 / 3: recall, rejection               |
-| ----------- | ------- | -------- | ---------------- | ------------ | ------------------------------------------------ |
-| Fresh       | Bedroom | 4 / 18   | 100.0 / 100.0%   | 94.4 / 98.8% | rejection 83.3 / 66.7%                           |
-| Fresh       | Kitchen | 33 / 25  | 100.0 / 100.0%   | 80.0 / 81.3% | rejection 94.9 / 92.9%                           |
-| Fresh       | Office  | 12 / 41  | 100.0 / 100.0%   | 86.2 / 87.3% | rejection 88.9 / 87.0%                           |
-| Old holdout | Bedroom | 22 / 67  | 95.5 / 95.5%     | 93.0 / 96.5% | rejection 80.3 / 74.7%                           |
-| Old holdout | Kitchen | 79 / 100 | 97.5 / 97.5%     | 93.3 / 93.6% | rejection 87.3 / 86.2%                           |
-| Old holdout | Office  | 13 / 80  | **76.9 / 76.9%** | 94.6 / 94.6% | recall 100.0 / 99.1% (0.640 / 1: 100.0 / 100.0%) |
+| Set         | Tablet  | Yes / no | Recall           | Rejection    | Stock 0.820 / 3: recall; rejection                                              |
+| ----------- | ------- | -------- | ---------------- | ------------ | ------------------------------------------------------------------------------- |
+| Fresh       | Bedroom | 4 / 18   | 100.0 / 100.0%   | 94.4 / 98.8% | recall 83.3 / 66.7%; rejection 66.7 / 89.5%                                     |
+| Fresh       | Kitchen | 33 / 25  | 100.0 / 100.0%   | 80.0 / 81.3% | recall 94.9 / 92.9%; rejection 54.7 / 66.2%                                     |
+| Fresh       | Office  | 12 / 41  | 100.0 / 100.0%   | 86.2 / 87.3% | recall 88.9 / 87.0%; rejection 55.3 / 59.3%                                     |
+| Old holdout | Bedroom | 22 / 67  | 95.5 / 95.5%     | 93.0 / 96.5% | recall 80.3 / 74.7%; rejection 56.2 / 77.4%                                     |
+| Old holdout | Kitchen | 79 / 100 | 97.5 / 97.5%     | 93.3 / 93.6% | recall 87.3 / 86.2%; rejection 67.3 / 73.7%                                     |
+| Old holdout | Office  | 13 / 80  | **76.9 / 76.9%** | 94.6 / 94.6% | recall 100.0 / 99.1%; rejection 47.9 / 55.7% (0.640 / 1 recall: 100.0 / 100.0%) |
 
 On the old holdout, Office at the other points: low-FA 74.4%, high-recall
 79.5%, `E4` 74.4%. By recorded threshold, the primary point's old-holdout
@@ -287,11 +287,11 @@ missed; it is not an unbiased recall estimate.
 
 ## Verdict against the criterion
 
-| Comparison                                                       | Result                                                                                                                                                                                                                                                                  |
-| ---------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| Against stock current (0.756 / 5) and Role 3 matched (0.820 / 3) | **Pass**, clause (b): clearly higher recall (fresh +7.5 cold, +10.7 primed against matched; old holdout +7.3 / +9.3) at no higher public FA/h (Role 4A 0.44 against 0.67 / 0.89; Role 4B 0.48 against 0.50 / 0.55, overlapping intervals).                              |
-| Against tuned stock (Fine-tune +10, round 1 manifest, 0.640 / 1) | **Pass** on Role 4B FA/h (2.4-3.6 times lower, non-overlapping intervals), on the fresh set and on clear old-holdout clips (all intervals above 0). **Mixed** on all-labels old-holdout recall, cold: point estimates -0.6, -1.8 and -3.5 points, intervals spanning 0. |
-| Deployability                                                    | **Pass**: model check clean with all four manifests, 45 operations, one partition, no `SPLIT_V`, slider spans 7.9 points, near-miss band 41-54%.                                                                                                                        |
+| Comparison                                                       | Result                                                                                                                                                                                                                                                                                                                                                            |
+| ---------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Against stock current (0.756 / 5) and Role 3 matched (0.820 / 3) | **Pass**, clause (b): clearly higher recall (fresh +7.5 cold, +10.7 primed against matched; old holdout +7.3 / +9.3) at no higher public FA/h (Role 4A 0.44 against 0.67 / 0.89; Role 4B 0.48 against 0.50 / 0.55, overlapping intervals).                                                                                                                        |
+| Against tuned stock (Fine-tune +10, round 1 manifest, 0.640 / 1) | **Pass** for the primary point on Role 4B FA/h (2.4-3.6 times lower, non-overlapping intervals), on the fresh set (point estimates +0.0 to +3.2, intervals reaching down to 0) and on clear old-holdout clips (all paired intervals above 0). **Mixed** on all-labels old-holdout recall, cold: point estimates -0.6, -1.8 and -3.5 points, intervals spanning 0. |
+| Deployability                                                    | **Pass**: model check clean with all four manifests, 45 operations, one partition, no `SPLIT_V`, slider spans 7.9 points, near-miss band 41-54%.                                                                                                                                                                                                                  |
 
 The report's verdict after review: a clear win over stock at matched
 false-accept rates, and a major public false-accept reduction (2.4-3.6

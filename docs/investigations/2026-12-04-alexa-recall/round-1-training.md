@@ -57,7 +57,9 @@ overruled in round 1, with the stated condition above.
   clipping). 42,000 synthetic "Alexa" clips from Track C's text-to-speech
   run, placed in tablet background. Real hard negatives: judged-no dev
   clips, 12 augmentations each. General negatives: openWakeWord's
-  precomputed ACAV100M features (24 evenly spread slices, about 440 hours).
+  precomputed ACAV100M features (24 evenly spread slices, about 440 hours),
+  of which the hardest quarter in each batch counts in the loss, scaled by
+  a general-negative weight (`w_gen` in the code; 3, 20 or 50 below).
   Backgrounds came only from the same fold as the clip they augmented, so
   holding out a fold removed all its audio. The 24 vsWakeWord dev clips
   were also used for training (all in fold 0, so no leakage).
@@ -78,18 +80,18 @@ overruled in round 1, with the stated condition above.
 Each cell is recall / rejection on 241 yes and 288 no clips. "val N/h"
 means calibrated to N false accepts per hour on the validation stream.
 
-| Variant                                                                | Raw output (no shift)                 | val 2/h   | val 5/h   | val 10/h  |
-| ---------------------------------------------------------------------- | ------------------------------------- | --------- | --------- | --------- |
-| Stock classifier, re-biased only (no training)                         | 88% / 94% (val 2/h)                   | 87% / 95% | 93% / 87% | 95% / 80% |
-| Scratch, hard negatives, synthetic weight 3                            | 97% / 84% (val 70/h)                  | 88% / 98% | 91% / 96% | 94% / 93% |
-| Scratch, hard negatives, synthetic weight 20                           | 96% / 87% (val 44/h)                  | 87% / 98% | 93% / 96% | 94% / 93% |
-| **Scratch, hard negatives, synthetic weight 50, 6,000 steps (chosen)** | 98% / 86% (val 49/h)                  | 87% / 98% | 93% / 96% | 95% / 93% |
-| Scratch, hard-negative weight 0.3                                      | 98% / 84% (val 45/h)                  | 85% / 99% | 91% / 95% | 95% / 93% |
-| Warm-start, hard negatives, synthetic weight 3                         | 97% / 87% (val 44/h)                  | 71% / 98% | 87% / 97% | 91% / 95% |
-| Warm-start, hard negatives, synthetic weight 20                        | 95% / 89% (val 25/h)                  | 76% / 98% | 89% / 97% | 93% / 93% |
-| Scratch, **no** real hard negatives                                    | 100% / 12% (val 114/h)                | 99% / 23% | 99% / 22% | 99% / 21% |
-| Warm-start, **no** real hard negatives                                 | 100% / 7% (val 78/h)                  | 95% / 48% | 98% / 35% | 98% / 27% |
-| Scratch, **no** synthetic positives                                    | did not learn (loss stayed at chance) |           |           |           |
+| Variant                                                                       | Raw output (no shift)                 | val 2/h   | val 5/h   | val 10/h  |
+| ----------------------------------------------------------------------------- | ------------------------------------- | --------- | --------- | --------- |
+| Stock classifier, re-biased only (no training)                                | 88% / 94% (val 2/h)                   | 87% / 95% | 93% / 87% | 95% / 80% |
+| Scratch, hard negatives, general-negative weight 3                            | 97% / 84% (val 70/h)                  | 88% / 98% | 91% / 96% | 94% / 93% |
+| Scratch, hard negatives, general-negative weight 20                           | 96% / 87% (val 44/h)                  | 87% / 98% | 93% / 96% | 94% / 93% |
+| **Scratch, hard negatives, general-negative weight 50, 6,000 steps (chosen)** | 98% / 86% (val 49/h)                  | 87% / 98% | 93% / 96% | 95% / 93% |
+| Scratch, hard-negative weight 0.3                                             | 98% / 84% (val 45/h)                  | 85% / 99% | 91% / 95% | 95% / 93% |
+| Warm-start, hard negatives, general-negative weight 3                         | 97% / 87% (val 44/h)                  | 71% / 98% | 87% / 97% | 91% / 95% |
+| Warm-start, hard negatives, general-negative weight 20                        | 95% / 89% (val 25/h)                  | 76% / 98% | 89% / 97% | 93% / 93% |
+| Scratch, **no** real hard negatives                                           | 100% / 12% (val 114/h)                | 99% / 23% | 99% / 22% | 99% / 21% |
+| Warm-start, **no** real hard negatives                                        | 100% / 7% (val 78/h)                  | 95% / 48% | 98% / 35% | 98% / 27% |
+| Scratch, **no** synthetic positives                                           | did not learn (loss stayed at chance) |           |           |           |
 
 What this showed:
 
@@ -245,7 +247,10 @@ A new Ubuntu 24.04 distribution under WSL2 on the GPU PC (RTX 3080 Ti,
 owner's approval. Nothing else on Windows was changed; no Linux GPU driver
 was installed inside WSL.
 
-- Trainer: upstream `OHF-Voice/micro-wake-word` at `4665173`, Python 3.12,
+- Trainer: upstream `OHF-Voice/micro-wake-word` at `4665173`. The survey's
+  community alternative, wakesmith, is under a non-commercial licence, and
+  round 1 recorded that its network behaviour would have to be checked
+  before giving it real clips; the upstream trainer was used. Python 3.12,
   TensorFlow 2.21.0 with CUDA wheels, Keras 3.16, NumPy 2.5. TensorFlow
   could not find `libcusolver` from the pip wheels until every
   `nvidia/*/lib` directory was added to `LD_LIBRARY_PATH`.
@@ -449,7 +454,8 @@ recommendation.**
 - **Two slots score best** (97.4-99.7% on the holdout) but cannot be used
   with Wakewright, and replay understates slot 1 by about 6 fired clips.
 
-The retrained files load in LiteRT with the stock model's tensor types,
+The retrained files load in LiteRT (Google's current name for the TensorFlow
+Lite runtime) with the stock model's tensor types,
 but they contain two `SPLIT_V` operations the stock model does not (58
 operations against 46 by that review's count) and run in three delegate
 partitions instead of one. Whether the tablet's runtime handles them
@@ -516,7 +522,8 @@ As summarised to the owner: on Wakewright clips alone the retrained models
 wake on roughly a tenth as many no clips as stock at Fine-tune +10, but in
 the held-out week they catch 1-5 points fewer yes clips; they recover more
 near misses (13-14 of 15 against about 11) but drop 6-10 of the 99 clips
-the tablets already woke on. The no clips are stock's own confusers, so
+the tablets already woke on. One model, `pnnasp20` seed 1, fell to 76.6%
+(77.7 of 99 fired clips kept, 9.7 of 15 near misses). The no clips are stock's own confusers, so
 this comparison favours retrained models by construction; on public audio
 the same models triggered 2-8 times an hour at these strict cutoffs.
 
