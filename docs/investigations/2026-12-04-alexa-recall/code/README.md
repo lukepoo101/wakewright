@@ -112,7 +112,9 @@ Rounds and tracks are described in [Round 1: training tracks](../round-1-trainin
   (spectrogram value / 0.0390625, the encoding of the kahrendt sets). If
   you want sound-alike negatives that the stock model already accepts left
   out (as round 1 did), score them with the stock model and drop those
-  that fire. Round 2's data preparation reads the two synthetic sets too.
+  that fire; `synth_neg` is that filtered set and `synth_negall` the
+  unfiltered one, which some queue entries and round 2's data preparation
+  also read. Round 2's data preparation reads the synthetic sets too.
 - **The feature sets and audio listed under
   [third-party data and models](#third-party-data-and-models)**, in the
   folders the scripts' docstrings name.
