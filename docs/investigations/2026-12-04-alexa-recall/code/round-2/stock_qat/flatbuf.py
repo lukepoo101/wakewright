@@ -231,7 +231,8 @@ class StockSpec:
 def xnnpack_sigmoid_lut(in_scale: float, in_zp: int, out_scale: float, out_zp: int) -> np.ndarray:
     """XNNPACK's qs8 sigmoid lookup table, computed the way xnn_create_sigmoid_nc_qs8 does
     (float32: x = scale*(i - zp); y = sigmoid(x); q = lrintf(y / out_scale) + zp).
-    Verified exhaustively against LiteRT for the stock scales (see check_parity)."""
+    Verified exhaustively against LiteRT for the stock scales (tests/test_stock_parity.py:
+    test_sigmoid_lut_exhaustive)."""
     i = np.arange(-128, 128, dtype=np.int32)
     x = np.float32(in_scale) * (i - in_zp).astype(np.float32)
     with np.errstate(over="ignore"):

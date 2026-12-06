@@ -7,7 +7,8 @@ XNNPACK partition; tensor 66 just becomes a partition output. Output 69 stays th
 model's uint8 probability, so each run also yields the deployed scores.
 
 Applying the stock int8 dense + logistic to tensor 66 (int8_ref.dense_from_feat66 or
-StockMixedNetQAT.forward_head) reproduces output 69 bit-for-bit (see check_parity).
+StockMixedNetQAT.forward_head) reproduces output 69 bit-for-bit (tests/test_stock_parity.py:
+test_tensor66_extractor_bit_exact, test_qat_perturbed_matches_patched_litert).
 
 CLI (dev clips only; holdout clips are never read):
   PYTHONPATH=round-2 python -m stock_qat.extract_features --tag stock

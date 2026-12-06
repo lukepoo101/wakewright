@@ -1,6 +1,6 @@
 """Fold-isolated fine-tuning of the stock Dense(320 -> 1) head on exact tensor-66 features
 (GPU, torch). The backbone is frozen, so tensor 66 is stock's bit-for-bit and the
-trained head can be patched into stock alexa.tflite in place (patch_heads.py, on the VM).
+trained head can be patched into stock alexa.tflite in place (patch_heads.py, where LiteRT is installed).
 
 Data (extract_pc_feat66.py; $R2_PC_ROOT/work/feat/*.pkl, and $R2_PC_ROOT/work/feat66_stock.pkl,
 a copy of stock_qat.extract_features' stock cache):

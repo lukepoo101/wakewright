@@ -1,11 +1,17 @@
 """Decode downloaded AudioSet balanced-train parquet shards to 16 kHz mono wav (backgrounds for
 augmentation) and unzip the kahrendt negative feature sets. Idempotent.
-Reads $TC_ROOT/data/dl (TC_ROOT defaults to the working directory).
+
+Expects, under $TC_ROOT/data/dl (TC_ROOT defaults to the working directory), complete downloads:
+  audioset/*.parquet          AudioSet balanced-train shards (agkphysics/AudioSet data/bal_train/*.parquet,
+                              any names); every shard present is decoded
+  kahrendt_<set>.zip          the kahrendt/microwakeword feature sets, <set> one of speech,
+                              dinner_party, no_speech, dinner_party_eval (e.g. kahrendt_speech.zip)
+Writes data/bg/audioset_16k/<clip>.wav and unzips into data/negative_datasets/ (a
+<set>.unzipped marker skips a set already unzipped). Needs the `unzip` command.
 Usage: python prep_backgrounds.py"""
 import io
 import os
 import subprocess
-import zipfile
 from math import gcd
 from pathlib import Path
 
@@ -23,8 +29,6 @@ def audioset():
     OUT.mkdir(parents=True, exist_ok=True)
     n = 0
     for f in sorted((DL / "audioset").glob("*.parquet")):
-        if not Path(str(f) + ".done").exists():
-            continue
         pf = pq.ParquetFile(f)
         for b in pf.iter_batches(batch_size=64, columns=["audio"]):
             for a in b.column("audio").to_pylist():
@@ -51,7 +55,7 @@ def negatives():
     out.mkdir(exist_ok=True)
     for z in sorted(DL.glob("kahrendt_*.zip")):
         name = z.stem.replace("kahrendt_", "")
-        if (out / f"{name}.unzipped").exists() or not Path(str(z) + ".done").exists():
+        if (out / f"{name}.unzipped").exists():
             continue
         subprocess.run(["unzip", "-q", "-o", str(z), "-d", str(out)], check=True)
         (out / f"{name}.unzipped").touch()

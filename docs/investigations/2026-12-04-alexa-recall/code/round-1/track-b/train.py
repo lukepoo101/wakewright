@@ -224,6 +224,7 @@ def main():
     if a.holdout_fold >= 0:
         ev = Seqs("eval")
         df = pd.read_parquet(DATA / "dataset.parquet")
+        df = df[df.wake_word == "Alexa"]
         ids = set(df[(df.fold == a.holdout_fold) & (~df.holdout)].id)
         sel = np.flatnonzero(ev.meta.id.isin(ids).to_numpy())
         res = {}

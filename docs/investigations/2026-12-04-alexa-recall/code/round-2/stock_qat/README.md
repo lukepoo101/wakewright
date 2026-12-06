@@ -13,12 +13,12 @@ The stock model is `models/v2/alexa.tflite` from
 `STOCK_TFLITE` to its path (default `models/stock/alexa.tflite`, relative
 to the working directory) and keep its `alexa.json` beside it.
 
-| Module                | Needs                                     | Purpose                                                                                           |
-| --------------------- | ----------------------------------------- | ------------------------------------------------------------------------------------------------- |
-| `flatbuf.py`          | numpy (+ `ai_edge_litert` to parse/patch) | `extract_stock_spec`, `patch_tflite`, `StockSpec.save/load`, `with_outputs` (tap models)          |
-| `int8_ref.py`         | numpy                                     | integer forward pass matching XNNPACK at every tensor                                             |
-| `qat_model.py`        | torch, numpy                              | `StockMixedNetQAT`: `forward`, `forward_head`, `export_state_dict`                                |
-| `extract_features.py` | `ai_edge_litert`, `pymicro_features`      | exact int8 tensor 66 `[N, 320]` per clip, plus the model output; the frontend helper (`features`) |
+| Module                | Needs                                                                       | Purpose                                                                                           |
+| --------------------- | --------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------- |
+| `flatbuf.py`          | numpy (+ `ai_edge_litert` to parse/patch, `flatbuffers` for `with_outputs`) | `extract_stock_spec`, `patch_tflite`, `StockSpec.save/load`, `with_outputs` (tap models)          |
+| `int8_ref.py`         | numpy                                                                       | integer forward pass matching XNNPACK at every tensor                                             |
+| `qat_model.py`        | torch, numpy                                                                | `StockMixedNetQAT`: `forward`, `forward_head`, `export_state_dict`                                |
+| `extract_features.py` | `ai_edge_litert`, `pymicro_features`                                        | exact int8 tensor 66 `[N, 320]` per clip, plus the model output; the frontend helper (`features`) |
 
 Run everything with `round-2` on `PYTHONPATH`, for example
 `PYTHONPATH=round-2 python -m stock_qat.flatbuf` from the `code/` folder.
