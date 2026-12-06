@@ -19,8 +19,8 @@ service or external API.
 ## The answer in brief
 
 - **Where it started.** The tablets ran Kiosk Satellite's bundled
-  microWakeWord `alexa` model at the "Very sensitive" setting with
-  Fine-tune +3. On clips Wakewright had recorded and its judges said
+  microWakeWord `alexa` model at the "Very sensitive" setting, mostly
+  with Fine-tune +3 (Office was at 0 by the time of round 2). On clips Wakewright had recorded and its judges said
   contained "Alexa", the tablets woke on 91% in the development period and
   87% in the final week; the rest were near misses. Clips only exist when
   the tablet's model nearly or actually fired, so these are not absolute
