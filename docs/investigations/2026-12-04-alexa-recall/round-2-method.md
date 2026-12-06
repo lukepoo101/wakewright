@@ -215,15 +215,17 @@ The evidence came back **against** a domain shortcut:
 
 - Primed, on the 60 "Stop" clips that do not contain the wake word, every
   E-model fired on 0 of 60 at every budget (stock 0-1.7%).
-- On the 10 "Alexa, stop"-type clips, never trained on, the `E4` soup
-  caught 80% at ≤ 0.5 FA/h against stock's 33%.
+- On the 10 "Stop" clips whose judges found the wake word in them too,
+  never trained on, the `E4` soup caught 80% at ≤ 0.5 FA/h against
+  stock's 33%.
 - Tablet-like distortions of Role 3 audio (loudness, clipping, 3.4 kHz
   low-pass, a kitchen-like noise floor, zero gaps) caused no false-accept
   explosion, except a mild low-pass bump (0.46 to 0.60 FA/h).
 - On 600 synthetic "Alexa" clips from no tablet, `E4` scored 98.8-99.7%
   against stock's 96.2-97.0%.
-- Early triggers were mostly genuine: the clips that fired well before
-  their end almost all contained an earlier attempt that stock had missed.
+- Early triggers looked genuine: every clip that fired more than 0.5 s
+  before its end also fired at its end, and the reviewer judged the early
+  detections to be real wake words that stock had missed.
 - Recall was consistent across folds and tablets.
 
 ### The cause: a cold-start training bug

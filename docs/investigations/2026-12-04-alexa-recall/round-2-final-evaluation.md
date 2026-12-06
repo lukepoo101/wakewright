@@ -327,7 +327,8 @@ number was re-run. After the fixes it passed with none.
   Poisson interval, assumed tablet-hours and the unknown score-0 clip;
   "strong evidence" for the live false-wake rate downgraded to "weak
   preliminary evidence"; "directly disproves" a domain shortcut softened
-  to "is evidence against"; the primed range on "Alexa, stop" clips
+  to "is evidence against"; the primed range on "Stop" clips that
+  contain the wake word
   widened to include 62.2%; the case for replacing `E4` reframed around
   operability, since `E4` has fewer Role 4B false accepts at equal recall
   (14 events against 24).
