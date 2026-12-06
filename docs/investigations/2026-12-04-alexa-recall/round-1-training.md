@@ -250,9 +250,11 @@ was installed inside WSL.
 - Trainer: upstream `OHF-Voice/micro-wake-word` at `4665173`. The survey's
   community alternative, wakesmith, is under a non-commercial licence, and
   round 1 recorded that its network behaviour would have to be checked
-  before giving it real clips; the upstream trainer was used. Python 3.12,
-  TensorFlow 2.21.0 with CUDA wheels, Keras 3.16, NumPy 2.5. TensorFlow
-  could not find `libcusolver` from the pip wheels until every
+  before giving it real clips; the upstream trainer was used. Track C's
+  feature builder was nevertheless adapted from wakesmith's code, so it is
+  not published ([code](code/README.md#what-is-not-published-and-why)).
+  Python 3.12, TensorFlow 2.21.0 with CUDA wheels, Keras 3.16, NumPy 2.5.
+  TensorFlow could not find `libcusolver` from the pip wheels until every
   `nvidia/*/lib` directory was added to `LD_LIBRARY_PATH`.
 - Text to speech: `rhasspy/piper-sample-generator` at `2971426` from git
   (the PyPI wheel lacks `piper_train`), PyTorch 2.11 with CUDA 12.8.

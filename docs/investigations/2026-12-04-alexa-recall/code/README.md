@@ -28,7 +28,7 @@ stock model that it relies on.
 | [`round-2/e2e_ft/`](round-2/e2e_ft/README.md)       | Increment 3: data pools, end-to-end QAT fine-tuning of all layers with hard-negative re-mining, within-fold seed soups, the post-hoc dense temperature, patching and checking the fold models. The deployed model is the `E5_clean` recipe, three seeds souped, temperature 2                          |
 | `round-2/tests/`                                    | pytest tests for `stock_qat`, `verify_model`, `head_exp` and `e2e_ft`, on synthetic audio, toy tables and the stock model                                                                                                                                                                              |
 | `round-1/track-b/`                                  | Track B: an openWakeWord classifier head trained on frozen embeddings (embedding sets, training, ONNX export, final calibrated export)                                                                                                                                                                 |
-| `round-1/track-c/`                                  | Track C: the microWakeWord retrain with the upstream trainer (synthetic clips, backgrounds, feature sets, training configs, a seeded trainer wrapper, a job queue)                                                                                                                                     |
+| `round-1/track-c/`                                  | Track C: the microWakeWord retrain with the upstream trainer (synthetic clips, background decoding, training configs, a seeded trainer wrapper, a job queue); the feature builder is withheld (see below)                                                                                              |
 
 Rounds and tracks are described in [Round 1: training tracks](../round-1-training.md),
 [Round 2: method](../round-2-method.md) and
@@ -57,6 +57,15 @@ Rounds and tracks are described in [Round 1: training tracks](../round-1-trainin
   `track-b` `cv.py`, `compare.py` and `oof_export.py`; Track C's
   `evaluate.py`, `summarize.py`, `make_candidates.py` and `prep_real.py`.
   Their results are in the investigation pages.
+- **Code adapted from a non-commercially licensed trainer.** Track C's
+  feature builder (`features.py`) and its stock-model filter for synthetic
+  negatives (`filter_synth_neg.py`) were adapted from wakesmith, which is
+  licensed PolyForm Noncommercial 1.0.0 for versions after 0.2.0: the
+  builder's worker set-up, sharding and feature writing and its
+  augmentation settings, and the filter's scoring of a padded clip. So was
+  the batch-prefetching patch in `run_train.py`, which was removed from
+  that file. `build_features.sh`, which only ran these scripts, is withheld
+  with them.
 - **Data and results.** No audio, clip tables, features, models, caches,
   run outputs, negative-stream manifests, the unlock ledger or result
   files. The clips are household voice recordings.
@@ -89,11 +98,21 @@ Rounds and tracks are described in [Round 1: training tracks](../round-1-trainin
   - for round 2, `dev_clips.csv` with the dev clips only (no holdout):
     `id`, `fold`, `label`, `subset` (`near_miss` marks near-miss clips)
     and `is_playback` (`True` or `False`).
-- **For Track C's real-clip feature sets** (`features.py real`),
-  `$TC_ROOT/data/real/real.csv` (`id`, `fold`, `label`) and the clips cut
-  to the stock model's peak in `real/pos/`, `real/neg/` (yes and no) and
-  whole no clips in `real/neg_full/`. The unpublished `prep_real.py` made
-  them with the harness.
+- **Track C's feature sets, built yourself.** The microWakeWord trainer
+  reads augmented spectrogram features, and `make_config.py` points it at
+  these sets under `$TC_ROOT/data/features/`: `synth_pos` and `synth_neg`
+  (from `gen_synth.sh`'s clips), and `real_<aug>/pos_f<k>`, `neg_f<k>` and
+  `negfull_f<k>` for your own clips by fold. Build each in the format of
+  the upstream Apache-2.0
+  [microWakeWord training notebook](https://github.com/OHF-Voice/micro-wake-word/blob/main/notebooks/basic_training_notebook.ipynb):
+  augment the 16 kHz clips with microWakeWord's own augmentation class
+  over the AudioSet backgrounds and MIT impulse responses, compute the
+  spectrograms with its feature generator, and write them as
+  `training`/`validation`/`testing` RaggedMmap folders, stored as uint16
+  (spectrogram value / 0.0390625, the encoding of the kahrendt sets). If
+  you want sound-alike negatives that the stock model already accepts left
+  out (as round 1 did), score them with the stock model and drop those
+  that fire. Round 2's data preparation reads the two synthetic sets too.
 - **The feature sets and audio listed under
   [third-party data and models](#third-party-data-and-models)**, in the
   folders the scripts' docstrings name.
@@ -122,25 +141,28 @@ Rounds and tracks are described in [Round 1: training tracks](../round-1-trainin
 Paths come from environment variables with defaults relative to the
 working directory:
 
-| Variable                          | Default                     | Used by           | Holds                                                                                            |
-| --------------------------------- | --------------------------- | ----------------- | ------------------------------------------------------------------------------------------------ |
-| `STOCK_TFLITE`                    | `models/stock/alexa.tflite` | round 2, Track C  | the stock model (its `.json` beside it)                                                          |
-| `R2_DATA`                         | `data`                      | round 2, CPU side | `dataset.parquet`, `clips/`                                                                      |
-| `R2_WORK`                         | `work`                      | round 2, CPU side | tensor-66 caches and patched fold models                                                         |
-| `R2_PC_ROOT`                      | `.`                         | round 2, GPU side | `clips/`, `dev_clips.csv`, `stock_spec.npz`, `work/`                                             |
-| `R2_PC_DATA`                      | `data`                      | round 2, GPU side | `negative_datasets/`, `features/` (Track C's synthetic sets), `bg/audioset_16k/`, `dl/mit_rirs/` |
-| `TB_DATA`, `TB_WORK`, `TB_MODELS` | `data`, `work`, `models`    | Track B           | inputs and features; training runs; exported models                                              |
-| `ORT115_PYTHON`                   | unset                       | Track B           | optional: a Python with onnxruntime 1.15.1, for the compatibility check                          |
-| `TC_ROOT`                         | `.`                         | Track C           | `data/`, `runs/`, `logs/`                                                                        |
-| `MWW_VENV`, `MWW_SRC`             | none                        | Track C           | the micro-wake-word virtualenv and checkout                                                      |
-| `TTS_VENV`, `PIPER_SRC`           | none                        | Track C           | the piper-sample-generator virtualenv and checkout                                               |
+| Variable                          | Default                     | Used by           | Holds                                                                                                |
+| --------------------------------- | --------------------------- | ----------------- | ---------------------------------------------------------------------------------------------------- |
+| `STOCK_TFLITE`                    | `models/stock/alexa.tflite` | round 2           | the stock model (its `.json` beside it)                                                              |
+| `R2_DATA`                         | `data`                      | round 2, CPU side | `dataset.parquet`, `clips/`                                                                          |
+| `R2_WORK`                         | `work`                      | round 2, CPU side | tensor-66 caches and patched fold models                                                             |
+| `R2_PC_ROOT`                      | `.`                         | round 2, GPU side | `clips/`, `dev_clips.csv`, `stock_spec.npz`, `work/`                                                 |
+| `R2_PC_DATA`                      | `data`                      | round 2, GPU side | `negative_datasets/`, `features/` (the synthetic sets you built), `bg/audioset_16k/`, `dl/mit_rirs/` |
+| `TB_DATA`, `TB_WORK`, `TB_MODELS` | `data`, `work`, `models`    | Track B           | inputs and features; training runs; exported models                                                  |
+| `ORT115_PYTHON`                   | unset                       | Track B           | optional: a Python with onnxruntime 1.15.1, for the compatibility check                              |
+| `TC_ROOT`                         | `.`                         | Track C           | `data/`, `runs/`, `logs/`                                                                            |
+| `MWW_VENV`, `MWW_SRC`             | none                        | Track C           | the micro-wake-word virtualenv and checkout                                                          |
+| `TTS_VENV`, `PIPER_SRC`           | none                        | Track C           | the piper-sample-generator virtualenv and checkout                                                   |
 
 Round 2 runs as packages with `round-2` on `PYTHONPATH`, for example
 `PYTHONPATH=round-2 python -m e2e_ft.train_e2e --exp E5_clean --seed 1`
 from this folder. Track B's scripts import each other, so run them from
 `round-1/track-b`. Track C's shell scripts find their Python helpers
-beside themselves. The order of steps is in each package README and in
-each script's docstring.
+beside themselves. Track C's order is: `gen_synth.sh`,
+`prep_backgrounds.py`, your own feature build, then `make_config.py` and
+`train.sh` per run (or `mkqueue.sh` and `jobqueue.py` for many). The order
+of round 2's steps is in each package README and in each script's
+docstring.
 
 The tests need pytest and, for most of them, the stock model:
 
@@ -173,9 +195,9 @@ ran; nothing newer was tested.
 | requests                                                                                            | 2.34.2                         | CPU     | `dl_acav.py`                                 |
 | pytest                                                                                              | 9.2.0                          | CPU     | tests                                        |
 | [mmap_ninja](https://github.com/hristo-vrigazov/mmap.ninja)                                         | not recorded                   | GPU     | reading microWakeWord feature sets           |
-| [micro-wake-word](https://github.com/OHF-Voice/micro-wake-word) (with its own requirements)         | commit `4665173`               | GPU     | Track C trainer and augmentation             |
+| [micro-wake-word](https://github.com/OHF-Voice/micro-wake-word) (with its own requirements)         | commit `4665173`               | GPU     | Track C trainer                              |
 | TensorFlow (`[and-cuda]`), Keras                                                                    | 2.21.0, 3.16                   | GPU     | Track C trainer                              |
-| PyYAML, threadpoolctl                                                                               | not recorded                   | GPU     | Track C configs and feature builds           |
+| PyYAML                                                                                              | not recorded                   | GPU     | Track C configs                              |
 | [piper-sample-generator](https://github.com/rhasspy/piper-sample-generator) (with its requirements) | commit `2971426`               | GPU     | synthetic clips                              |
 | onnxruntime (separate environment)                                                                  | 1.15.1                         | CPU     | optional Track B compatibility check         |
 
@@ -188,7 +210,7 @@ a moving branch, so they are described here rather than scripted.
 
 | Data or model                                                                                                                      | Version                                                                                                                                                         | Licence                                        | Used by                                 |
 | ---------------------------------------------------------------------------------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------- | ---------------------------------------------- | --------------------------------------- |
-| Stock microWakeWord `alexa` (`esphome/micro-wake-word-models`)                                                                     | commit `40ff33f5`, SHA-256 above                                                                                                                                | Apache-2.0                                     | round 2, Track C's filter               |
+| Stock microWakeWord `alexa` (`esphome/micro-wake-word-models`)                                                                     | commit `40ff33f5`, SHA-256 above                                                                                                                                | Apache-2.0                                     | round 2                                 |
 | microWakeWord negative features `speech`, `dinner_party`, `no_speech`, `dinner_party_eval` (Hugging Face `kahrendt/microwakeword`) | revision `0da95f94302ca2f4aae3b18fc6560fa6d2bba3d1`                                                                                                             | **CC BY-NC 4.0 (non-commercial)**              | Track C and round 2 training negatives  |
 | openWakeWord ACAV100M features and `validation_set_features.npy` (Hugging Face `davidscripka/openwakeword_features`)               | revision `985bf1b47e7f19c07741af82bfe32d5a9dc56096`; `dl_acav.py` fetches evenly spread byte ranges of the ACAV file, the validation file is downloaded by hand | **CC BY-NC-SA 4.0 (non-commercial)**           | Track B negatives and calibration       |
 | openWakeWord melspectrogram and embedding models (what `Embedder` must wrap)                                                       | `dscripka/openWakeWord` commit `368c0371`                                                                                                                       | **CC BY-NC-SA 4.0 (non-commercial)**           | Track B features                        |
@@ -233,7 +255,21 @@ kept behaviour unchanged:
   `dataset.parquet` directly instead of through the harness.
 - **Downloads.** Track C's `download.sh` was removed, and `gen_synth.sh`
   no longer downloads the piper models; it stops if they are missing.
-  `build_features.sh` no longer waits for the download log.
+  `prep_backgrounds.py` no longer skips files lacking the download
+  script's `.done` markers: it decodes every AudioSet shard and unzips
+  every `kahrendt_<set>.zip` present, and its docstring names the files it
+  expects. Its unused `zipfile` import was dropped.
+- **Withheld after the provenance check** (see above): `features.py`,
+  `filter_synth_neg.py` and `build_features.sh` were removed, and
+  `run_train.py` lost its batch-prefetching patch of
+  `microwakeword.data.FeatureHandler.get_data`. The upstream trainer then
+  builds each training batch itself between steps, as it does on its own,
+  so training still works, only slower (the patch existed because the GPU
+  sat idle while batches were built). With the forked workers gone, the
+  seed now also covers batch sampling. `run_train.py` keeps its seeding and
+  the `MWW_GPU_MEM_MB` memory cap.
+- **Shell quoting.** Path and argument expansions in `mww-env.sh`,
+  `gen_synth.sh` and `train.sh` are quoted.
 - **Tests.** Tests that read private clips, trained runs or the harness
   were removed (`test_dev_table_has_only_dev_clips`,
   `test_saved_experiments_are_fold_isolated`,
@@ -244,12 +280,9 @@ kept behaviour unchanged:
   compares the extractor's output with a plain LiteRT run of the stock
   model instead of with the harness's replay. Tests that need the stock
   model or torch skip cleanly without them.
-- **Small dead code**: an unused worker initialiser in
-  `filter_synth_neg.py` and an unused import in Track B's `export.py`.
+- **Small dead code**: an unused import in Track B's `export.py`.
 - **Comments, docstrings and READMEs**: references to the private
   machines, environments, harness and reports were rewritten; the package
-  READMEs now describe only the published modules. The note in Track C's
-  `features.py` now says that only wakesmith's numeric augmentation
-  settings were adopted, not its code.
+  READMEs now describe only the published modules.
 - Track B's exported ONNX files still name the experiment repository in
   their `producer_name` metadata (`wakeword-lab trackB`), as before.

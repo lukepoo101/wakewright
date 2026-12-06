@@ -40,11 +40,15 @@ next to it on the dev VM.
 | `deploy/manifest-candidate/`        | round 1's recommended manifest (0.714 / 5) with install notes; never deployed                                                                |
 | `deploy/round2-office-test/`        | the `E4_pos2` files deployed first, with the deployment log and rollback notes                                                               |
 
-Of the code above, `round2/stock_qat/`, `round2/head_exp/`,
-`round2/e2e_ft/`, `round2/eval/verify_model.py`, the training scripts in
-`trackB/` and `trackC/` (the GPU PC scripts), and the tests that run
-without private data are published in [`code/`](code/README.md). The rest
-of the table is private.
+Of the code above, the training, data-preparation, souping and patching
+modules of `round2/stock_qat/`, `round2/head_exp/` and `round2/e2e_ft/`,
+`round2/eval/verify_model.py`, most of the training scripts in `trackB/`
+and `trackC/` (the GPU PC scripts), and the tests that run without private
+data are published in [`code/`](code/README.md). Those folders' evaluation
+and reporting scripts, which wrap the harness, are withheld, as is the
+Track C code adapted from a non-commercially licensed trainer;
+[`code/README.md`](code/README.md#what-is-not-published-and-why) lists
+every withheld file and why. The rest of the table is private.
 
 Git-ignored, on the dev VM only:
 
@@ -75,12 +79,12 @@ owner chose to keep the distribution after round 2.
 
 ## Public sources used
 
-| Source                                                           | Version             | Used for                                                                  |
-| ---------------------------------------------------------------- | ------------------- | ------------------------------------------------------------------------- |
-| Kiosk Satellite (`jxlarrea/kiosk-satellite`)                     | commit `cb91cc4`    | engine behaviour, cutoff maths, custom models (read only; no code copied) |
-| `OHF-Voice/micro-wake-word`                                      | commit `4665173`    | Track C trainer                                                           |
-| `esphome/micro-wake-word-models`                                 | commit `40ff33f5`   | the published v2 `alexa` model                                            |
-| `dscripka/openWakeWord`                                          | commit `368c0371`   | Track B features and validation stream                                    |
-| `rhasspy/piper-sample-generator`                                 | commit `2971426`    | synthetic "Alexa" and sound-alike clips                                   |
-| `kahrendt/microwakeword` negative features                       | revision `0da95f94` | Track C and round 2 training negatives                                    |
-| LibriSpeech, FMA, ESC-50, MUSAN, AudioSet, MIT impulse responses | -                   | negative audio and augmentation                                           |
+| Source                                                           | Version             | Used for                                                                                                                                                |
+| ---------------------------------------------------------------- | ------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Kiosk Satellite (`jxlarrea/kiosk-satellite`)                     | commit `cb91cc4`    | engine behaviour, cutoff maths, custom models; the private replay harness ports its logic, so the harness is not published and none of it is in `code/` |
+| `OHF-Voice/micro-wake-word`                                      | commit `4665173`    | Track C trainer                                                                                                                                         |
+| `esphome/micro-wake-word-models`                                 | commit `40ff33f5`   | the published v2 `alexa` model                                                                                                                          |
+| `dscripka/openWakeWord`                                          | commit `368c0371`   | Track B features and validation stream                                                                                                                  |
+| `rhasspy/piper-sample-generator`                                 | commit `2971426`    | synthetic "Alexa" and sound-alike clips                                                                                                                 |
+| `kahrendt/microwakeword` negative features                       | revision `0da95f94` | Track C and round 2 training negatives                                                                                                                  |
+| LibriSpeech, FMA, ESC-50, MUSAN, AudioSet, MIT impulse responses | -                   | negative audio and augmentation                                                                                                                         |
