@@ -1,10 +1,21 @@
 # Where things are
 
-Nothing from this investigation except these documents is in the
-Wakewright repository, and none of it is published. The clips are
-household voice recordings, so they stay on the owner's machines: they
-were copied only to the dev VM and the GPU PC, never to a cloud service or
-external API.
+The training, data-preparation, souping, export and model-patching code
+from this investigation is published, cleaned up, in
+[`code/`](code/README.md) as archival research code. Its README lists
+what was published, what was left out and why, and what a reader must
+supply to run it.
+
+Everything else stays private:
+
+- The clips are household voice recordings, so they stay on the owner's
+  machines: they were copied only to the dev VM and the GPU PC, never to a
+  cloud service or external API. Models, features, caches and results
+  stay with them.
+- The replay and evaluation harness is not published. It ports gate,
+  pipeline and cutoff logic from Kiosk Satellite's source, whose licence
+  (CC BY-NC-ND 4.0) forbids derivatives, and the code that only wraps it
+  is left out with it.
 
 ## The experiment repository
 
@@ -28,6 +39,12 @@ next to it on the dev VM.
 | `round2/deploy/E5_clean_soup_tau2/` | the deployed package: four manifests and a README; the model file is git-ignored                                                             |
 | `deploy/manifest-candidate/`        | round 1's recommended manifest (0.714 / 5) with install notes; never deployed                                                                |
 | `deploy/round2-office-test/`        | the `E4_pos2` files deployed first, with the deployment log and rollback notes                                                               |
+
+Of the code above, `round2/stock_qat/`, `round2/head_exp/`,
+`round2/e2e_ft/`, `round2/eval/verify_model.py`, the training scripts in
+`trackB/` and `trackC/` (the GPU PC scripts), and the tests that run
+without private data are published in [`code/`](code/README.md). The rest
+of the table is private.
 
 Git-ignored, on the dev VM only:
 

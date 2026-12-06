@@ -137,8 +137,9 @@ Read with these caveats:
 7. [Lessons](lessons.md): evaluation pitfalls and process lessons, each
    tied to what happened.
 8. [Open questions and next steps](open-questions.md).
-9. [Where things are](artefacts.md): code, models and data, all kept on the
-   owner's machines and not published.
+9. [Where things are](artefacts.md): the published training code in
+   [`code/`](code/README.md), and the models, data and evaluation harness
+   kept on the owner's machines.
 
 ## Terms
 

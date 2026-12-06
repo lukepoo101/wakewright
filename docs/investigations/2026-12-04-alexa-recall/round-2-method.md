@@ -346,7 +346,10 @@ clips and the win criterion. The test itself is in
 
 ## Repeating it
 
-The code is in `round2/` of the experiment repository
+The training and patching code (`stock_qat/`, `head_exp/`, `e2e_ft/` and
+the model check) is published in [`code/round-2/`](code/README.md); the
+harness, `final_eval/` and the deployment package are not. The full code
+is in `round2/` of the experiment repository
 ([where things are](artefacts.md)): `round2/eval/` (harness, model check,
 lock), `round2/stock_qat/` (parser, fixed-scale replica, patcher),
 `round2/head_exp/` (increment 2), `round2/e2e_ft/` (training, souping,
