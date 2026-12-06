@@ -18,10 +18,10 @@ first, flawed recommendation is described under
 What the tablets actually did on recorded yes clips, from their own
 recorded scores:
 
-| Split   | Tablets woke on | Recall          | Of the near-miss yes clips |
-| ------- | --------------- | --------------- | -------------------------- |
-| Dev     | 220 of 241      | 91% (87-95)     | 0 of 21 woke               |
-| Holdout | 99 of 114       | 87% (82-92)     | 0 of 15 woke               |
+| Split   | Tablets woke on | Recall      | Of the near-miss yes clips |
+| ------- | --------------- | ----------- | -------------------------- |
+| Dev     | 220 of 241      | 91% (87-95) | 0 of 21 woke               |
+| Holdout | 99 of 114       | 87% (82-92) | 0 of 15 woke               |
 
 So about 1 in 11 (dev) or 1 in 8 (holdout) recorded "Alexa"s went unanswered.
 Ranges in brackets here and below are 95% confidence intervals from a
@@ -88,14 +88,14 @@ three earlier clips match only the older files.)
 **microWakeWord matches in distribution, not clip by clip.** Compared with
 each clip's recorded score over 905 clips:
 
-| Test                                                                      | Wakes      | Near misses |
-| ------------------------------------------------------------------------- | ---------- | ----------- |
-| Exact (within 1/1275) at one of 30 offsets                                | 46% of 558 | 42% of 347  |
-| Tablet score inside the replay's 30-offset range                          | 94%        | 93%         |
-| Exact at one of all 480 sample offsets (120 clips)                        | 96%        | 98%         |
-| Same test with scores shuffled between clips (chance)                     | 61% overall |            |
-| Rank of the tablet score within the 480-offset spread (uniform if faithful) | mean 0.45, KS p = 0.066 | mean 0.51, KS p = 0.42 |
-| Replay alone wakes at the clip's own threshold, yes clips the tablet fired on | 84% (dev) |          |
+| Test                                                                          | Wakes                   | Near misses            |
+| ----------------------------------------------------------------------------- | ----------------------- | ---------------------- |
+| Exact (within 1/1275) at one of 30 offsets                                    | 46% of 558              | 42% of 347             |
+| Tablet score inside the replay's 30-offset range                              | 94%                     | 93%                    |
+| Exact at one of all 480 sample offsets (120 clips)                            | 96%                     | 98%                    |
+| Same test with scores shuffled between clips (chance)                         | 61% overall             |                        |
+| Rank of the tablet score within the 480-offset spread (uniform if faithful)   | mean 0.45, KS p = 0.066 | mean 0.51, KS p = 0.42 |
+| Replay alone wakes at the clip's own threshold, yes clips the tablet fired on | 84% (dev)               |                        |
 
 Exact per-clip parity is impossible: the tablet's front end and the
 model's streaming buffers carry state from hours of audio before the
@@ -121,12 +121,12 @@ replayed continuously from a cold start with the 2-second cooldown (one
 event = 0.22 FA/h). Each file was resampled to 16 kHz and scaled to
 -29.7 dBFS, the median level of the dev no clips.
 
-| Stream  | Hours | Source                                                                                 |
-| ------- | ----- | -------------------------------------------------------------------------------------- |
-| Speech  | 1.5   | LibriSpeech dev-clean, half the speakers                                               |
+| Stream  | Hours | Source                                                                                               |
+| ------- | ----- | ---------------------------------------------------------------------------------------------------- |
+| Speech  | 1.5   | LibriSpeech dev-clean, half the speakers                                                             |
 | TV-like | 1.0   | the other half of those speakers, with FMA music 5 dB below and ESC-50 noise 15 dB below (synthetic) |
-| Music   | 1.0   | FMA xsmall                                                                             |
-| Noise   | 1.0   | ESC-50                                                                                 |
+| Music   | 1.0   | FMA xsmall                                                                                           |
+| Noise   | 1.0   | ESC-50                                                                                               |
 
 Every file used is listed, and nothing on the list may be used for
 training. Limits: 4.5 hours is coarse and below the 10-24 hours the plan
@@ -142,28 +142,28 @@ outcomes for the stock model at window 5, fresh-state replay otherwise.
 
 ### Summary: dev, then holdout
 
-| Setting (effective cutoff, normal / playback)          | Split   | Recall          | Near-miss yes recovered | Rejection      | Wakes per tablet-day | False wakes per tablet-day | FA/h |
-| ------------------------------------------------------ | ------- | --------------- | ----------------------- | -------------- | -------------------- | -------------------------- | ---- |
-| Actual tablet behaviour (as recorded)                  | dev     | 91% (87-95)     | 0 of 21                 | 53% (47-59)    | 5.61                 | 3.40                       |      |
-|                                                        | holdout | 87% (82-92)     | 0 of 15                 | 60% (54-66)    | 4.97                 | 4.97                       |      |
-| Current, replayed (Very +3: 0.756 / 0.711)             | dev     | 91% (88-95)     | 1.0 of 21               | 50% (44-56)    | 5.64                 | 3.74                       | 0.89 |
-|                                                        | holdout | 88% (84-93)     | 1.7 of 15               | 56% (51-62)    | 5.06                 | 5.41                       |      |
-| Stock, Very 0 (0.810 / 0.765)                          | dev     | 73% (68-78)     | 0 of 21                 | 66% (61-72)    | 4.48                 | 2.53                       | 0.44 |
-|                                                        | holdout | 76% (69-82)     | 0 of 15                 | 70% (64-75)    | 4.34                 | 3.73                       |      |
-| Stock, Very +10 (0.630 / 0.585)                        | dev     | 98% (95-99)     | 15.3 of 21              | 18% (14-22)    | 6.02                 | 6.07                       | 1.56 |
-|                                                        | holdout | 97% (94-100)    | 12.0 of 15              | 22% (17-27)    | 5.58                 | 9.63                       |      |
-| **Manifest 0.714, window 5 (0.600 / 0.564)**           | dev     | **98% (97-100)** | **17.3 of 21**         | 10% (7-14)     | 6.07                 | 6.68                       | 1.56 |
-|                                                        | holdout | **97% (94-100)** | **12.0 of 15**         | 13% (9-17)     | 5.58                 | 10.78                      |      |
-| Manifest 0.774, window 2 (0.650 / 0.611; first recommendation) | dev | 98% (96-99) | 16.3 of 21           | 17% (14-20)    | 6.02                 | 6.16                       | 1.78 |
-|                                                        | holdout | 97% (95-99)     | 12.3 of 15              | 17% (13-20)    | 5.58                 | 10.35                      |      |
-| Manifest 0.714, window 3                               | dev     | 98% (96-99)     | 16.3 of 21              | 14% (12-17)    | 6.03                 | 6.36                       | 1.78 |
-|                                                        | holdout | 98% (96-99)     | 12.7 of 15              | 13% (10-16)    | 5.61                 | 10.75                      |      |
-| Manifest 0.833, window 2                               | dev     | 97% (95-98)     | 14.3 of 21              | 23% (20-27)    | 5.96                 | 5.72                       | 1.56 |
-|                                                        | holdout | 95% (92-98)     | 9.7 of 15               | 24% (20-29)    | 5.43                 | 9.38                       |      |
-| Stock openWakeWord 0.30 (Very +10)                     | dev     | 89% (84-93)     | 17.0 of 21              | 93% (90-96)    | 5.56                 | 0.53                       | 1.11 |
-|                                                        | holdout | 89% (83-94)     | 12.0 of 15              | 94% (91-96)    | 5.07                 | 0.80                       |      |
-| Stock openWakeWord 0.40 (Very 0)                       | dev     | 87% (81-91)     | 16.0 of 21              | 94% (92-97)    | 5.45                 | 0.43                       | 1.11 |
-|                                                        | holdout | 88% (82-93)     | 11.0 of 15              | 95% (92-97)    | 5.02                 | 0.65                       |      |
+| Setting (effective cutoff, normal / playback)                  | Split   | Recall           | Near-miss yes recovered | Rejection   | Wakes per tablet-day | False wakes per tablet-day | FA/h |
+| -------------------------------------------------------------- | ------- | ---------------- | ----------------------- | ----------- | -------------------- | -------------------------- | ---- |
+| Actual tablet behaviour (as recorded)                          | dev     | 91% (87-95)      | 0 of 21                 | 53% (47-59) | 5.61                 | 3.40                       |      |
+|                                                                | holdout | 87% (82-92)      | 0 of 15                 | 60% (54-66) | 4.97                 | 4.97                       |      |
+| Current, replayed (Very +3: 0.756 / 0.711)                     | dev     | 91% (88-95)      | 1.0 of 21               | 50% (44-56) | 5.64                 | 3.74                       | 0.89 |
+|                                                                | holdout | 88% (84-93)      | 1.7 of 15               | 56% (51-62) | 5.06                 | 5.41                       |      |
+| Stock, Very 0 (0.810 / 0.765)                                  | dev     | 73% (68-78)      | 0 of 21                 | 66% (61-72) | 4.48                 | 2.53                       | 0.44 |
+|                                                                | holdout | 76% (69-82)      | 0 of 15                 | 70% (64-75) | 4.34                 | 3.73                       |      |
+| Stock, Very +10 (0.630 / 0.585)                                | dev     | 98% (95-99)      | 15.3 of 21              | 18% (14-22) | 6.02                 | 6.07                       | 1.56 |
+|                                                                | holdout | 97% (94-100)     | 12.0 of 15              | 22% (17-27) | 5.58                 | 9.63                       |      |
+| **Manifest 0.714, window 5 (0.600 / 0.564)**                   | dev     | **98% (97-100)** | **17.3 of 21**          | 10% (7-14)  | 6.07                 | 6.68                       | 1.56 |
+|                                                                | holdout | **97% (94-100)** | **12.0 of 15**          | 13% (9-17)  | 5.58                 | 10.78                      |      |
+| Manifest 0.774, window 2 (0.650 / 0.611; first recommendation) | dev     | 98% (96-99)      | 16.3 of 21              | 17% (14-20) | 6.02                 | 6.16                       | 1.78 |
+|                                                                | holdout | 97% (95-99)      | 12.3 of 15              | 17% (13-20) | 5.58                 | 10.35                      |      |
+| Manifest 0.714, window 3                                       | dev     | 98% (96-99)      | 16.3 of 21              | 14% (12-17) | 6.03                 | 6.36                       | 1.78 |
+|                                                                | holdout | 98% (96-99)      | 12.7 of 15              | 13% (10-16) | 5.61                 | 10.75                      |      |
+| Manifest 0.833, window 2                                       | dev     | 97% (95-98)      | 14.3 of 21              | 23% (20-27) | 5.96                 | 5.72                       | 1.56 |
+|                                                                | holdout | 95% (92-98)      | 9.7 of 15               | 24% (20-29) | 5.43                 | 9.38                       |      |
+| Stock openWakeWord 0.30 (Very +10)                             | dev     | 89% (84-93)      | 17.0 of 21              | 93% (90-96) | 5.56                 | 0.53                       | 1.11 |
+|                                                                | holdout | 89% (83-94)      | 12.0 of 15              | 94% (91-96) | 5.07                 | 0.80                       |      |
+| Stock openWakeWord 0.40 (Very 0)                               | dev     | 87% (81-91)      | 16.0 of 21              | 94% (92-97) | 5.45                 | 0.43                       | 1.11 |
+|                                                                | holdout | 88% (82-93)      | 11.0 of 15              | 95% (92-97) | 5.02                 | 0.65                       |      |
 
 With uncertain clips excluded the picture is the same: actual 92% / 88%,
 Very +10 98% / 97%, manifest 0.714 / 5 99% / 97% (dev / holdout).
@@ -183,20 +183,20 @@ What the table shows:
 
 ### What each Fine-tune step buys (stock model, Very sensitive, dev)
 
-| Fine-tune       | Cutoff (playback) | Recall | Near misses recovered | Fired yes kept | Rejection | False wakes per tablet-day | FA/h |
-| --------------- | ----------------- | ------ | --------------------- | -------------- | --------- | -------------------------- | ---- |
-| actual          | -                 | 91%    | 0 of 21               | 100%           | 53%       | 3.40                       |      |
-| +0              | 0.810 (0.765)     | 73%    | 0                     | 80.3%          | 66%       | 2.53                       | 0.44 |
-| +1              | 0.792 (0.747)     | 77%    | 0                     | 84.1%          | 64%       | 2.74                       | 0.89 |
-| +2              | 0.774 (0.729)     | 80%    | 0                     | 87.4%          | 60%       | 2.95                       | 0.89 |
-| **+3 (current)** | 0.756 (0.711)    | 91%    | 1.0                   | 99.7%          | 50%       | 3.74                       | 0.89 |
-| +4              | 0.738 (0.693)     | 92%    | 2.3                   | 99.8%          | 48%       | 3.93                       | 0.89 |
-| +5              | 0.720 (0.675)     | 94%    | 6.3                   | 99.8%          | 42%       | 4.33                       | 0.89 |
-| +6              | 0.702 (0.657)     | 94%    | 7.3                   | 100%           | 37%       | 4.69                       | 1.11 |
-| +7              | 0.684 (0.639)     | 95%    | 9.7                   | 100%           | 32%       | 5.05                       | 1.11 |
-| +8              | 0.666 (0.621)     | 96%    | 11.7                  | 100%           | 29%       | 5.29                       | 1.11 |
-| +9              | 0.648 (0.603)     | 97%    | 13.0                  | 100%           | 24%       | 5.68                       | 1.33 |
-| +10             | 0.630 (0.585)     | 98%    | 15.3                  | 100%           | 18%       | 6.07                       | 1.56 |
+| Fine-tune        | Cutoff (playback) | Recall | Near misses recovered | Fired yes kept | Rejection | False wakes per tablet-day | FA/h |
+| ---------------- | ----------------- | ------ | --------------------- | -------------- | --------- | -------------------------- | ---- |
+| actual           | -                 | 91%    | 0 of 21               | 100%           | 53%       | 3.40                       |      |
+| +0               | 0.810 (0.765)     | 73%    | 0                     | 80.3%          | 66%       | 2.53                       | 0.44 |
+| +1               | 0.792 (0.747)     | 77%    | 0                     | 84.1%          | 64%       | 2.74                       | 0.89 |
+| +2               | 0.774 (0.729)     | 80%    | 0                     | 87.4%          | 60%       | 2.95                       | 0.89 |
+| **+3 (current)** | 0.756 (0.711)     | 91%    | 1.0                   | 99.7%          | 50%       | 3.74                       | 0.89 |
+| +4               | 0.738 (0.693)     | 92%    | 2.3                   | 99.8%          | 48%       | 3.93                       | 0.89 |
+| +5               | 0.720 (0.675)     | 94%    | 6.3                   | 99.8%          | 42%       | 4.33                       | 0.89 |
+| +6               | 0.702 (0.657)     | 94%    | 7.3                   | 100%           | 37%       | 4.69                       | 1.11 |
+| +7               | 0.684 (0.639)     | 95%    | 9.7                   | 100%           | 32%       | 5.05                       | 1.11 |
+| +8               | 0.666 (0.621)     | 96%    | 11.7                  | 100%           | 29%       | 5.29                       | 1.11 |
+| +9               | 0.648 (0.603)     | 97%    | 13.0                  | 100%           | 24%       | 5.68                       | 1.33 |
+| +10              | 0.630 (0.585)     | 98%    | 15.3                  | 100%           | 18%       | 6.07                       | 1.56 |
 
 Steps +0 to +2 are stricter than most recorded thresholds, so their fired
 clips fall back to replay and those rows understate recall. From +4 up,
@@ -210,8 +210,8 @@ wakes per tablet-day / FA/h. Rows are effective cutoffs at Very +3, with
 the manifest `probability_cutoff` (cutoff / 0.84) in brackets. The
 window-5 column uses tablet-score outcomes; other windows are replay only.
 
-| Effective (manifest) | w=1                      | w=2                      | w=3                      | w=4                      | w=5                          | w=6                      | w=8                      |
-| -------------------- | ------------------------ | ------------------------ | ------------------------ | ------------------------ | ---------------------------- | ------------------------ | ------------------------ |
+| Effective (manifest) | w=1                          | w=2                          | w=3                          | w=4                          | w=5                              | w=6                          | w=8                          |
+| -------------------- | ---------------------------- | ---------------------------- | ---------------------------- | ---------------------------- | -------------------------------- | ---------------------------- | ---------------------------- |
 | 0.50 (0.595)         | 99% / 19.7 / 6% / 7.0 / 3.6  | 99% / 19.7 / 6% / 7.0 / 3.1  | 99% / 19.3 / 7% / 6.9 / 2.9  | 99% / 18.7 / 8% / 6.8 / 2.4  | 100% / 21.0 / 0% / 7.4 / 2.4     | 97% / 18.0 / 14% / 6.4 / 2.2 | 86% / 16.3 / 26% / 5.5 / 1.8 |
 | 0.55 (0.655)         | 99% / 19.0 / 8% / 6.8 / 2.7  | 99% / 18.7 / 9% / 6.7 / 2.4  | 99% / 18.0 / 10% / 6.6 / 2.2 | 98% / 17.0 / 12% / 6.5 / 2.2 | 100% / 21.0 / 2% / 7.3 / 1.8     | 95% / 16.7 / 19% / 6.0 / 1.8 | 77% / 16.0 / 39% / 4.6 / 1.6 |
 | 0.60 (0.714)         | 99% / 18.0 / 11% / 6.6 / 2.7 | 98% / 17.0 / 12% / 6.5 / 2.2 | 98% / 16.3 / 14% / 6.4 / 1.8 | 97% / 16.3 / 17% / 6.1 / 1.8 | **98% / 17.3 / 10% / 6.7 / 1.6** | 92% / 15.0 / 27% / 5.5 / 1.6 | 63% / 12.3 / 53% / 3.5 / 1.3 |
@@ -259,15 +259,15 @@ also breaks Wakewright's judging ([background](background.md#why-the-id-must-sta
 
 Dev / holdout:
 
-| Subset                  | Actual           | Current, replayed | Recommended (0.714 / 5) | Fine-tune +10 |
-| ----------------------- | ---------------- | ----------------- | ----------------------- | ------------- |
-| Fired yes               | 100% / 100%      | 100% / 100%       | 100% / 100%             | 100% / 100%   |
-| Near-miss yes           | 0% / 0%          | 5% / 11%          | 83% / 80%               | 73% / 80%     |
-| Bedroom                 | 41/43 / 18/22    | 95% / 86%         | 98% / 100%              | 98% / 100%    |
-| Kitchen                 | 144/162 / 69/79  | 90% / 87%         | 98% / 96%               | 97% / 96%     |
-| Office                  | 35/36 / 12/13    | 95% / 97%         | 100% / 100%             | 100% / 100%   |
+| Subset                   | Actual          | Current, replayed | Recommended (0.714 / 5) | Fine-tune +10 |
+| ------------------------ | --------------- | ----------------- | ----------------------- | ------------- |
+| Fired yes                | 100% / 100%     | 100% / 100%       | 100% / 100%             | 100% / 100%   |
+| Near-miss yes            | 0% / 0%         | 5% / 11%          | 83% / 80%               | 73% / 80%     |
+| Bedroom                  | 41/43 / 18/22   | 95% / 86%         | 98% / 100%              | 98% / 100%    |
+| Kitchen                  | 144/162 / 69/79 | 90% / 87%         | 98% / 96%               | 97% / 96%     |
+| Office                   | 35/36 / 12/13   | 95% / 97%         | 100% / 100%             | 100% / 100%   |
 | Recorded during playback |                 | 89% / 90%         | 98% / 98%               | 97% / 98%     |
-| Not during playback     |                  | 94% / 87%         | 99% / 96%               | 99% / 96%     |
+| Not during playback      |                 | 94% / 87%         | 99% / 96%               | 99% / 96%     |
 
 Actual recall is similar across tablets; Kitchen has the most misses in
 absolute terms because it has the most clips. An earlier "Kitchen is
@@ -280,24 +280,24 @@ Rule, applied on dev only: maximise recall with public FA/h at most 2.0
 and projected false wakes at most twice the tablets' actual rate (6.8 per
 tablet-day).
 
-| Rank | Setting                                | Dev recall | Near misses | False wakes per day | FA/h |
-| ---- | -------------------------------------- | ---------- | ----------- | ------------------- | ---- |
-| 1    | Manifest 0.714, window 5               | 98.5%      | 17.3        | 6.68                | 1.56 |
-| 2    | Two slots: current OR 0.774 / 2        | 98.1%      |             |                     |      |
-| 3    | Manifest 0.714, window 3               | 97.8%      |             |                     |      |
-| 4    | Manifest 0.774, window 2               | 97.6%      |             |                     |      |
-| 4    | Fine-tune +10                          | 97.6%      |             | 6.07                | 1.56 |
+| Rank | Setting                         | Dev recall | Near misses | False wakes per day | FA/h |
+| ---- | ------------------------------- | ---------- | ----------- | ------------------- | ---- |
+| 1    | Manifest 0.714, window 5        | 98.5%      | 17.3        | 6.68                | 1.56 |
+| 2    | Two slots: current OR 0.774 / 2 | 98.1%      |             |                     |      |
+| 3    | Manifest 0.714, window 3        | 97.8%      |             |                     |      |
+| 4    | Manifest 0.774, window 2        | 97.6%      |             |                     |      |
+| 4    | Fine-tune +10                   | 97.6%      |             | 6.07                | 1.56 |
 
 The top three are within one recovered near miss of each other, and
 Fine-tune +10 within two. On the holdout, opened only after the choice,
 the recommended manifest, Fine-tune +10 and 0.774 / 2 all score 97%. The
 alternatives are effectively tied:
 
-| Setting                         | Dev recall | Holdout recall | Dev false wakes per tablet-day |
-| ------------------------------- | ---------- | -------------- | ------------------------------ |
-| Fine-tune +10, stock files      | 98%        | 97%            | 6.1                            |
-| Manifest 0.774, window 2        | 98%        | 97%            | 6.2                            |
-| Manifest 0.714, window 5        | 98%        | 97%            | 6.7                            |
+| Setting                    | Dev recall | Holdout recall | Dev false wakes per tablet-day |
+| -------------------------- | ---------- | -------------- | ------------------------------ |
+| Fine-tune +10, stock files | 98%        | 97%            | 6.1                            |
+| Manifest 0.774, window 2   | 98%        | 97%            | 6.2                            |
+| Manifest 0.714, window 5   | 98%        | 97%            | 6.7                            |
 
 Round 1's recommendation was therefore: either set Fine-tune +10 (no
 files), or upload the stock `alexa.tflite` with this manifest and keep the
@@ -334,17 +334,17 @@ reported recall rising from 78% to 96% (dev). An independent review found
 nine problems, three of them blockers. All were accepted and fixed; the
 recommendation changed.
 
-| # | Severity   | Finding                                                                                                                                       | What changed                                                                                                                                  |
-| - | ---------- | --------------------------------------------------------------------------------------------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------- |
-| 1 | Blocker    | Resetting the microWakeWord model did not clear TFLite's streaming state, so state leaked between clips and phases and corrupted every cache, parity run and evaluation. The same clip replayed twice gave different scores. | The interpreter is recreated on every reset; a test checks a rebuilt cache is identical. Every number was rebuilt. "32% of triggers more than 1 s early" became 3.4%. |
-| 2 | Blocker    | The evaluation command scored all dev folds together, so a model trained on dev would be scored in-sample.                                     | Added `--folds` and an out-of-fold mode, and a bold in-sample warning otherwise.                                                              |
-| 3 | Blocker    | The playback scale (-0.05) was ignored; 27-37% of clips were recorded during playback. This understated "current" recall and produced the false "Kitchen is weakest" finding. | Every setting carries a playback cutoff.                                                                                                      |
-| 4 | Should fix | 72% of the dev headline gain (and 49% of the holdout's) came from fired clips the tablet already caught but the cold replay missed. Actual recall is 220/241 and 99/114, not "1 in 5 missed". | Headline starts from the actual rate; near misses recovered and fired clips kept are reported separately; tablet-score outcomes for window 5; recommendation re-chosen on dev: 0.714 / 5. |
-| 5 | Should fix | Frames per inference, warm-up length (34 instead of 33) and tensor shapes were hard-coded; every `.tflite` was assumed to be microWakeWord.   | Derived from the model.                                                                                                                       |
-| 6 | Should fix | Report errors: replay-at-own-threshold figures, 61 leaned clips (really 46), Bedroom zero-gap counts, openWakeWord's reachable range.          | Corrected.                                                                                                                                    |
-| 7 | Should fix | The negative-audio level used holdout clips; the false-accept replay reset every 10 minutes despite saying it did not.                          | Level from dev only (-29.7 dBFS); one continuous replay per stream.                                                                           |
-| 8 | Should fix | Per-day projections included session clips and used the wrong tablet-day count; deployment notes missed the reload-on-overwrite behaviour and told users to upload into a folder. | Fixed; reload caveat and upload instructions corrected.                                                                                       |
-| 9 | Optional   | Degenerate confidence intervals on one-group subsets, silent defaults for unknown sensitivity names, an unmodelled energy-gate reset, fold skew, a manifest cutoff above 1.0 in the sweep. | Fixed, except the energy-gate reset, which is documented (no evaluation uses the energy gate).                                                |
+| #   | Severity   | Finding                                                                                                                                                                                                                      | What changed                                                                                                                                                                              |
+| --- | ---------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| 1   | Blocker    | Resetting the microWakeWord model did not clear TFLite's streaming state, so state leaked between clips and phases and corrupted every cache, parity run and evaluation. The same clip replayed twice gave different scores. | The interpreter is recreated on every reset; a test checks a rebuilt cache is identical. Every number was rebuilt. "32% of triggers more than 1 s early" became 3.4%.                     |
+| 2   | Blocker    | The evaluation command scored all dev folds together, so a model trained on dev would be scored in-sample.                                                                                                                   | Added `--folds` and an out-of-fold mode, and a bold in-sample warning otherwise.                                                                                                          |
+| 3   | Blocker    | The playback scale (-0.05) was ignored; 27-37% of clips were recorded during playback. This understated "current" recall and produced the false "Kitchen is weakest" finding.                                                | Every setting carries a playback cutoff.                                                                                                                                                  |
+| 4   | Should fix | 72% of the dev headline gain (and 49% of the holdout's) came from fired clips the tablet already caught but the cold replay missed. Actual recall is 220/241 and 99/114, not "1 in 5 missed".                                | Headline starts from the actual rate; near misses recovered and fired clips kept are reported separately; tablet-score outcomes for window 5; recommendation re-chosen on dev: 0.714 / 5. |
+| 5   | Should fix | Frames per inference, warm-up length (34 instead of 33) and tensor shapes were hard-coded; every `.tflite` was assumed to be microWakeWord.                                                                                  | Derived from the model.                                                                                                                                                                   |
+| 6   | Should fix | Report errors: replay-at-own-threshold figures, 61 leaned clips (really 46), Bedroom zero-gap counts, openWakeWord's reachable range.                                                                                        | Corrected.                                                                                                                                                                                |
+| 7   | Should fix | The negative-audio level used holdout clips; the false-accept replay reset every 10 minutes despite saying it did not.                                                                                                       | Level from dev only (-29.7 dBFS); one continuous replay per stream.                                                                                                                       |
+| 8   | Should fix | Per-day projections included session clips and used the wrong tablet-day count; deployment notes missed the reload-on-overwrite behaviour and told users to upload into a folder.                                            | Fixed; reload caveat and upload instructions corrected.                                                                                                                                   |
+| 9   | Optional   | Degenerate confidence intervals on one-group subsets, silent defaults for unknown sensitivity names, an unmodelled energy-gate reset, fold skew, a manifest cutoff above 1.0 in the sweep.                                   | Fixed, except the energy-gate reset, which is documented (no evaluation uses the energy gate).                                                                                            |
 
 The leak was caught because the reviewer replayed the same clip twice in
 one process and got different results, then rebuilt a cache from scratch

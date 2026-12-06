@@ -78,12 +78,12 @@ had ruled it out.
 Public audio was split into four roles with no speaker, file or checksum
 overlap, checked against round 1's list:
 
-| Role | Hours | Content                                                                                                                                         | Used for                                     |
-| ---- | ----- | ----------------------------------------------------------------------------------------------------------------------------------------------- | -------------------------------------------- |
-| 1    | -     | the public microWakeWord negative feature sets (speech, dinner party, no speech): entries with index mod 10 ≠ 0                                  | training and hard-negative mining            |
-| 3    | 19.97 | speech 7.97 h (LibriSpeech test-clean, MUSAN us-gov), TV-like 6.00 h (synthetic mixes), music 4.00 h (all five MUSAN music folders), noise 2.00 h | choosing settings on dev and calibration     |
-| 4A   | 4.5   | round 1's exact stream                                                                                                                          | locked; comparison with round 1              |
-| 4B   | 49.52 | speech 15.30 h (LibriSpeech test-other), TV-like 15.00 h, music 15.00 h, noise 4.22 h (MUSAN)                                                    | locked; final false-accept test              |
+| Role | Hours | Content                                                                                                                                           | Used for                                 |
+| ---- | ----- | ------------------------------------------------------------------------------------------------------------------------------------------------- | ---------------------------------------- |
+| 1    | -     | the public microWakeWord negative feature sets (speech, dinner party, no speech): entries with index mod 10 ≠ 0                                   | training and hard-negative mining        |
+| 3    | 19.97 | speech 7.97 h (LibriSpeech test-clean, MUSAN us-gov), TV-like 6.00 h (synthetic mixes), music 4.00 h (all five MUSAN music folders), noise 2.00 h | choosing settings on dev and calibration |
+| 4A   | 4.5   | round 1's exact stream                                                                                                                            | locked; comparison with round 1          |
+| 4B   | 49.52 | speech 15.30 h (LibriSpeech test-other), TV-like 15.00 h, music 15.00 h, noise 4.22 h (MUSAN)                                                     | locked; final false-accept test          |
 
 All streams are levelled to round 1's -29.7 dBFS. On Role 4B one event is
 0.02 FA/h. A 200-slice pool of 1.5-second non-silent Role 3 segments
@@ -271,11 +271,11 @@ weights and bias are divided by τ before re-quantising (`soup_tau1.5`,
 but the operating points move to deployable manifest values, the slider
 works again and the near-miss band returns.
 
-| Model (manifest 0.9 / 5, Very sensitive, Fine-tune 0 to +10) | Recall span      | Role 3 FA/h span |
-| ------------------------------------------------------------ | ---------------- | ---------------- |
-| Stock                                                        | +21.6 points     | 0.95 to 1.90     |
-| `E5` soup, τ = 1                                             | +1.1             | 0.70 to 1.54     |
-| `E5` soup, τ = 1.5                                           | +1.9             | 0.24 to 1.30     |
+| Model (manifest 0.9 / 5, Very sensitive, Fine-tune 0 to +10) | Recall span                | Role 3 FA/h span |
+| ------------------------------------------------------------ | -------------------------- | ---------------- |
+| Stock                                                        | +21.6 points               | 0.95 to 1.90     |
+| `E5` soup, τ = 1                                             | +1.1                       | 0.70 to 1.54     |
+| `E5` soup, τ = 1.5                                           | +1.9                       | 0.24 to 1.30     |
 | `E5` soup, τ = 2                                             | **+7.9** (89.8% to 97.65%) | **0.09 to 1.05** |
 
 At τ = 2, 41-54% of unfired yes clips fall in the near-miss band (from 75%
@@ -286,10 +286,10 @@ misses.
 
 | Role 3 budget | Cold / primed recall (setting, manifest at Very +3) | Clear only | Near misses of 21 | Rejection (stock) | Role 3 FA/h: speech / TV / music / noise / all | Paired difference vs stock, cold; primed |
 | ------------- | --------------------------------------------------- | ---------- | ----------------- | ----------------- | ---------------------------------------------- | ---------------------------------------- |
-| ≤ 0.5         | 97.1% / 96.5% (0.72 / 5, 0.857)                      | 99.2%      | 20.0              | 91.0% (80.9%)     | 0.44 / 0.67 / 0.25 / 0.00 / 0.43               | +23.8 [+16.9, +30.7]; +25.6              |
-| ≤ 1.0         | 97.6% / 97.2% (0.65 / 5, 0.774)                      | 99.5%      | 20.0              | 86.1% (54.2%)     | 1.22 / 1.13 / 0.38 / 0.00 / 0.90               | +10.1 [+5.6, +14.8]; +12.5               |
-| ≤ 1.5         | 98.3% / 98.2% (0.58 / 5, 0.691)                      | 99.5%      | 20.0              | 81.2% (37.2%)     | 2.10 / 1.79 / 0.50 / 0.00 / 1.48               | +4.6 [+1.2, +8.1]; +6.2                  |
-| ≤ 2.0         | 98.6% / 98.3% (0.54 / 5, 0.643)                      | 99.7%      | 20.0              | 77.3% (26.9%)     | 2.57 / 2.33 / 0.50 / 0.00 / 1.83               | +2.1 [-0.1, +4.2]; +4.0                  |
+| ≤ 0.5         | 97.1% / 96.5% (0.72 / 5, 0.857)                     | 99.2%      | 20.0              | 91.0% (80.9%)     | 0.44 / 0.67 / 0.25 / 0.00 / 0.43               | +23.8 [+16.9, +30.7]; +25.6              |
+| ≤ 1.0         | 97.6% / 97.2% (0.65 / 5, 0.774)                     | 99.5%      | 20.0              | 86.1% (54.2%)     | 1.22 / 1.13 / 0.38 / 0.00 / 0.90               | +10.1 [+5.6, +14.8]; +12.5               |
+| ≤ 1.5         | 98.3% / 98.2% (0.58 / 5, 0.691)                     | 99.5%      | 20.0              | 81.2% (37.2%)     | 2.10 / 1.79 / 0.50 / 0.00 / 1.48               | +4.6 [+1.2, +8.1]; +6.2                  |
+| ≤ 2.0         | 98.6% / 98.3% (0.54 / 5, 0.643)                     | 99.7%      | 20.0              | 77.3% (26.9%)     | 2.57 / 2.33 / 0.50 / 0.00 / 1.83               | +2.1 [-0.1, +4.2]; +4.0                  |
 
 The all-folds file's Role 3 FA/h at the same settings (0.40, 0.90, 1.35,
 1.90) matches the fold mean (0.43, 0.90, 1.48, 1.83), so the shipped file
@@ -298,11 +298,11 @@ behaves like the measured ones. (A ledger entry quotes 0.50 / 0.75 / 1.35
 
 ### The cold-start battery
 
-| Test                                                      | Stock         | `E4` soup     | `E5` soup, τ = 1 | `E5` soup, τ = 2 |
-| --------------------------------------------------------- | ------------- | ------------- | ---------------- | ---------------- |
-| 3 s of digital zeros, max over the first 33 inferences   | 0.016         | 0.067         | 0.004            | 0.055-0.067      |
-| 200 cold Role 3 speech segments, first 33: median / p95   | 0.000 / 0.078 | 0.549 / 0.875 | 0.000 / 0.027    | 0.004 / 0.129    |
-| Pure household "Stop" clips woken (dev only, 42 clips)    | 0-2.4%        | 0.6-43.8% cold, 0-0.4% primed | 0.0%   | 0.0% cold and primed, every budget |
+| Test                                                    | Stock         | `E4` soup                     | `E5` soup, τ = 1 | `E5` soup, τ = 2                   |
+| ------------------------------------------------------- | ------------- | ----------------------------- | ---------------- | ---------------------------------- |
+| 3 s of digital zeros, max over the first 33 inferences  | 0.016         | 0.067                         | 0.004            | 0.055-0.067                        |
+| 200 cold Role 3 speech segments, first 33: median / p95 | 0.000 / 0.078 | 0.549 / 0.875                 | 0.000 / 0.027    | 0.004 / 0.129                      |
+| Pure household "Stop" clips woken (dev only, 42 clips)  | 0-2.4%        | 0.6-43.8% cold, 0-0.4% primed | 0.0%             | 0.0% cold and primed, every budget |
 
 The τ = 2 lift on zeros is a flat calibration effect on low logits, far
 below the operating cutoffs (0.54-0.72), not a transient.

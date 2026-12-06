@@ -10,9 +10,9 @@ the owner's machines and are not part of this repository. Numbers in them
 come from one household's devices and clips, and say only what they say
 about that household.
 
-| Investigation                                                         | Dates                    | Summary                                                                                                                                                  |
-| --------------------------------------------------------------------- | ------------------------ | -------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| [Reducing missed "Alexa" wake words](2026-12-04-alexa-recall/README.md) | 2026-12-04 to 2026-12-06 | Two rounds of work on three Kiosk Satellite tablets. Tuning settings alone and retraining from scratch fell short; fine-tuning the stock microWakeWord model in place is now deployed. |
+| Investigation                                                           | Dates                    | Summary                                                                                                                                                                                                                   |
+| ----------------------------------------------------------------------- | ------------------------ | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| [Reducing missed "Alexa" wake words](2026-12-04-alexa-recall/README.md) | 2026-12-04 to 2026-12-06 | Two rounds of work on three Kiosk Satellite tablets. Raising sensitivity helped at the cost of false wakes, and retraining from scratch did not beat it; a stock microWakeWord model fine-tuned in place is now deployed. |
 
 ## Writing one
 

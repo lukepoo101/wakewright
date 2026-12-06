@@ -55,16 +55,16 @@ service or external API.
 
 ## What is deployed now
 
-| Item              | Value                                                                                         |
-| ----------------- | --------------------------------------------------------------------------------------------- |
-| Tablets           | Office, Kitchen and Bedroom, all three                                                        |
-| Engine            | microWakeWord, custom model with id `alexa` (replaces the bundled one)                        |
-| Model file        | `alexa.tflite`, 55,856 bytes, SHA-256 `d0b31c3ada927e7caf25949746e8bf3c9c75c437f48354614c9d7a2baf0eadaf` |
-| Manifest          | high-recall: `probability_cutoff` 0.644, `sliding_window_size` 5, uploaded as `alexa.json`    |
-| Tablet settings   | wake word sensitivity Very sensitive, Fine-tune 0 on every tablet                             |
-| Effective cutoff  | 0.644 × 0.90 = 0.58 (0.547 while the tablet plays audio)                                      |
-| Since             | 2026-12-06 20:53:57 UTC; checksums verified on each tablet, each app restarted 20:54 UTC      |
-| Rollback          | delete the custom `alexa` model on the fleet leader ([deployment](deployment.md#rollback))     |
+| Item             | Value                                                                                                    |
+| ---------------- | -------------------------------------------------------------------------------------------------------- |
+| Tablets          | Office, Kitchen and Bedroom, all three                                                                   |
+| Engine           | microWakeWord, custom model with id `alexa` (replaces the bundled one)                                   |
+| Model file       | `alexa.tflite`, 55,856 bytes, SHA-256 `d0b31c3ada927e7caf25949746e8bf3c9c75c437f48354614c9d7a2baf0eadaf` |
+| Manifest         | high-recall: `probability_cutoff` 0.644, `sliding_window_size` 5, uploaded as `alexa.json`               |
+| Tablet settings  | wake word sensitivity Very sensitive, Fine-tune 0 on every tablet                                        |
+| Effective cutoff | 0.644 × 0.90 = 0.58 (0.547 while the tablet plays audio)                                                 |
+| Since            | 2026-12-06 20:53:57 UTC; checksums verified on each tablet, each app restarted 20:54 UTC                 |
+| Rollback         | delete the custom `alexa` model on the fleet leader ([deployment](deployment.md#rollback))               |
 
 Between 17:13 and 20:53 UTC the same day the tablets ran an earlier
 round 2 model, `E4_pos2` soup, which still had a training bug; see
@@ -84,16 +84,16 @@ starts each clip from a fresh model state. Every row uses the same replay
 code; the tablets' own recorded behaviour is in
 [round 1 baselines](round-1-baselines.md#starting-point).
 
-| Model and setting (effective cutoff / window)      | Old holdout recall, cold | Clear only | Fresh recall, cold | FA/h, 4.5 h | FA/h, 49.5 h (95% CI) |
-| -------------------------------------------------- | ------------------------ | ---------- | ------------------ | ----------- | --------------------- |
-| Stock, as configured before (0.756 / 5)            | 84.8%                    | 84.5%      | 89.1%              | 0.89        | 0.55 (0.36-0.79)      |
-| Stock, Fine-tune +10 (0.630 / 5)                   | 95.3%                    | 94.9%      | 98.0%              | 1.56        | 1.15 (0.87-1.49)      |
-| Stock, round 1 manifest (0.600 / 5)                | 96.5%                    | 96.0%      | 98.6%              | 1.56        | 1.39 (1.08-1.76)      |
-| Stock, round 1 best manifest (0.640 / 1)           | 98.2%                    | 98.0%      | 100.0%             | 2.00        | 1.74 (1.39-2.14)      |
-| Round 1 best retrained microWakeWord               | 89.5-93.9%               | 97.3-100%  | not run            | 2.00-8.22   | not run               |
-| Round 2 `E5_clean_soup_tau2`, low-FA (0.720 / 5)   | 93.3%                    | 100.0%     | 99.3%              | 0.00        | 0.22 (0.11-0.40)      |
-| Round 2 `E5_clean_soup_tau2`, balanced (0.650 / 5) | 94.7%                    | 100.0%     | 100.0%             | 0.44        | 0.48 (0.31-0.72)      |
-| **Deployed**: `E5_clean_soup_tau2`, high-recall (0.580 / 5) | 95.6%           | 100.0%     | 100.0%             | 0.89        | 0.89 (0.65-1.19)      |
+| Model and setting (effective cutoff / window)               | Old holdout recall, cold | Clear only | Fresh recall, cold | FA/h, 4.5 h | FA/h, 49.5 h (95% CI) |
+| ----------------------------------------------------------- | ------------------------ | ---------- | ------------------ | ----------- | --------------------- |
+| Stock, as configured before (0.756 / 5)                     | 84.8%                    | 84.5%      | 89.1%              | 0.89        | 0.55 (0.36-0.79)      |
+| Stock, Fine-tune +10 (0.630 / 5)                            | 95.3%                    | 94.9%      | 98.0%              | 1.56        | 1.15 (0.87-1.49)      |
+| Stock, round 1 manifest (0.600 / 5)                         | 96.5%                    | 96.0%      | 98.6%              | 1.56        | 1.39 (1.08-1.76)      |
+| Stock, round 1 best manifest (0.640 / 1)                    | 98.2%                    | 98.0%      | 100.0%             | 2.00        | 1.74 (1.39-2.14)      |
+| Round 1 best retrained microWakeWord                        | 89.5-93.9%               | 97.3-100%  | not run            | 2.00-8.22   | not run               |
+| Round 2 `E5_clean_soup_tau2`, low-FA (0.720 / 5)            | 93.3%                    | 100.0%     | 99.3%              | 0.00        | 0.22 (0.11-0.40)      |
+| Round 2 `E5_clean_soup_tau2`, balanced (0.650 / 5)          | 94.7%                    | 100.0%     | 100.0%             | 0.44        | 0.48 (0.31-0.72)      |
+| **Deployed**: `E5_clean_soup_tau2`, high-recall (0.580 / 5) | 95.6%                    | 100.0%     | 100.0%             | 0.89        | 0.89 (0.65-1.19)      |
 
 Read with these caveats:
 

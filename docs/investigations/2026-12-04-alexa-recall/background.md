@@ -15,14 +15,14 @@ on ([how clips are made](../../kiosk-satellite.md)): a 3-second, 16 kHz
 mono 16-bit WAV ending at the moment of detection, for each wake and each
 near miss.
 
-| Breakdown         | Counts                                                   |
-| ----------------- | -------------------------------------------------------- |
-| By tablet         | Kitchen 489, Office 275, Bedroom 235                     |
-| By engine         | microWakeWord 975, vsWakeWord 24 (Office 20, Kitchen 4)  |
-| By wake word      | "Alexa" 929, "Stop" 70                                   |
-| By kind           | fired 639, near miss 360                                 |
-| Collection session | 24 clips, one session on Office on 2026-11-18, at Fine-tune +10 |
-| Recorded during kiosk playback | 310 of the 905 microWakeWord "Alexa" clips     |
+| Breakdown                      | Counts                                                          |
+| ------------------------------ | --------------------------------------------------------------- |
+| By tablet                      | Kitchen 489, Office 275, Bedroom 235                            |
+| By engine                      | microWakeWord 975, vsWakeWord 24 (Office 20, Kitchen 4)         |
+| By wake word                   | "Alexa" 929, "Stop" 70                                          |
+| By kind                        | fired 639, near miss 360                                        |
+| Collection session             | 24 clips, one session on Office on 2026-11-18, at Fine-tune +10 |
+| Recorded during kiosk playback | 310 of the 905 microWakeWord "Alexa" clips                      |
 
 Every clip was recorded at "Very sensitive". Fine-tune was +3 on 734
 clips, 0 on 219 and +10 on the 24 session clips, so the recorded
@@ -139,11 +139,11 @@ A tablet runs one engine at a time, set per fleet profile. Two "wake word
 slots" let it run two models **of the same engine** together; the first to
 fire wins.
 
-| Engine        | Front end                                                           | Score                                                    | Firing rule                                                                                                | Cooldown |
-| ------------- | ------------------------------------------------------------------- | -------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------- | -------- |
+| Engine        | Front end                                                                                       | Score                                          | Firing rule                                                                                                                                                                                              | Cooldown |
+| ------------- | ----------------------------------------------------------------------------------------------- | ---------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | -------- |
 | microWakeWord | stateful micro front end, 40 channels, 10 ms steps; one inference per 30 ms for the stock model | mean of the last `sliding_window_size` outputs | fires at once if the mean is at least cutoff + 0.03; otherwise needs a second sighting within 750 ms (in effect two in a row above the cutoff). The first 100 feature frames (33 inferences) are ignored | 2 s      |
-| openWakeWord  | mel model, a frozen speech embedding, last 16 embeddings            | raw classifier output, one per 80 ms                     | fires at once at max(cutoff + 0.25, 0.80); otherwise two frames in a row above the cutoff                  | 2 s      |
-| vsWakeWord    | 40-band mel over a 1.3 s window                                     | mean logit over a phoneme (CTC) match                     | a set number of consecutive hits, or a high-confidence bypass                                              |          |
+| openWakeWord  | mel model, a frozen speech embedding, last 16 embeddings                                        | raw classifier output, one per 80 ms           | fires at once at max(cutoff + 0.25, 0.80); otherwise two frames in a row above the cutoff                                                                                                                | 2 s      |
+| vsWakeWord    | 40-band mel over a 1.3 s window                                                                 | mean logit over a phoneme (CTC) match          | a set number of consecutive hits, or a high-confidence bypass                                                                                                                                            |          |
 
 Audio arrives in 1,280-sample (80 ms) chunks. A saved clip ends on that
 chunk grid, so offline replay starts at sample 640; vsWakeWord replays
@@ -169,10 +169,10 @@ For microWakeWord (and vsWakeWord) the tablet multiplies the manifest's
 So effective cutoff = `probability_cutoff` × scale. For the stock manifest
 (0.9) at Very sensitive:
 
-| Fine-tune  | 0     | +1    | +2    | +3    | +4    | +5    | +6    | +7    | +8    | +9    | +10   |
-| ---------- | ----- | ----- | ----- | ----- | ----- | ----- | ----- | ----- | ----- | ----- | ----- |
-| Normal     | 0.810 | 0.792 | 0.774 | 0.756 | 0.738 | 0.720 | 0.702 | 0.684 | 0.666 | 0.648 | 0.630 |
-| Playback   | 0.765 | 0.747 | 0.729 | 0.711 | 0.693 | 0.675 | 0.657 | 0.639 | 0.621 | 0.603 | 0.585 |
+| Fine-tune | 0     | +1    | +2    | +3    | +4    | +5    | +6    | +7    | +8    | +9    | +10   |
+| --------- | ----- | ----- | ----- | ----- | ----- | ----- | ----- | ----- | ----- | ----- | ----- |
+| Normal    | 0.810 | 0.792 | 0.774 | 0.756 | 0.738 | 0.720 | 0.702 | 0.684 | 0.666 | 0.648 | 0.630 |
+| Playback  | 0.765 | 0.747 | 0.729 | 0.711 | 0.693 | 0.675 | 0.657 | 0.639 | 0.621 | 0.603 | 0.585 |
 
 openWakeWord models have no manifest: the cutoff is 0.5 shifted by the
 level (+0.10, 0, -0.10) and by 0.01 per Fine-tune step, so at Very
@@ -181,11 +181,11 @@ playback. The full reachable range is 0.30 to 0.70.
 
 ### The stock models
 
-| Engine        | File                       | Notes                                                                                                                                                       |
-| ------------- | -------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Engine        | File                                                                                                     | Notes                                                                                                                                                                                                                                                |
+| ------------- | -------------------------------------------------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | microWakeWord | `alexa.tflite`, 55,856 bytes, SHA-256 `9011a8155b04de858c48038529235cbc0e42e9fca05a55bf588cb80a653a723b` | identical to the published v2 model in `esphome/micro-wake-word-models`; Apache-2.0. Manifest: cutoff 0.9, window 5. Input `[1,3,40]` int8, output `[1,1]` uint8. Only the quantised file is published: no weights or checkpoints to fine-tune from. |
-| openWakeWord  | `alexa.onnx`               | a classifier over the frozen embedding, three dense layers of 128 units; differs byte for byte from the upstream release                                    |
-| vsWakeWord    | `alexa.onnx` and manifest  | no public trainer; licensed CC BY-NC-ND 4.0                                                                                                                 |
+| openWakeWord  | `alexa.onnx`                                                                                             | a classifier over the frozen embedding, three dense layers of 128 units; differs byte for byte from the upstream release                                                                                                                             |
+| vsWakeWord    | `alexa.onnx` and manifest                                                                                | no public trainer; licensed CC BY-NC-ND 4.0                                                                                                                                                                                                          |
 
 ## Custom models
 
@@ -245,15 +245,15 @@ nothing run) set out the routes. Its main points:
   (about 27 minutes of judged-no audio) are far too short to measure false
   accepts per hour.
 
-| Route                                                  | Deployable on Kiosk Satellite        | Main risk                                     | What happened                                     |
-| ------------------------------------------------------ | ------------------------------------ | --------------------------------------------- | ------------------------------------------------- |
-| Sensitivity and Fine-tune                              | yes                                  | more false accepts                            | measured in round 1                               |
-| Custom manifest on the stock model (cutoff, window)    | yes                                  | limited gain, more false accepts              | round 1 recommendation                            |
-| microWakeWord retrain from scratch with real clips     | yes                                  | may not beat the stock model                  | round 1 Track C; did not beat it                  |
-| openWakeWord classifier with real clips                | yes                                  | ceiling of the frozen embedding               | round 1 Track B; did not beat it                  |
-| Fine-tune the published microWakeWord model            | "no supported route"                 | weights unavailable                           | round 2, by patching the file in place; deployed  |
-| openWakeWord verifier                                  | no (pickle)                          |                                               | not tried                                         |
-| vsWakeWord training                                    | no (trainer private)                 |                                               | not possible                                      |
-| vsWakeWord manifest edits (gates, phoneme targets)     | format accepted, effect untested     | NoDerivatives licence                         | not tried                                         |
-| Two same-engine slots, stock OR custom                 | yes on the tablet                    | false accepts add up                          | measured in round 1; breaks Wakewright judging    |
-| Mixing engines across slots                            | no (one engine per tablet)           |                                               | ruled out                                         |
+| Route                                               | Deployable on Kiosk Satellite    | Main risk                        | What happened                                    |
+| --------------------------------------------------- | -------------------------------- | -------------------------------- | ------------------------------------------------ |
+| Sensitivity and Fine-tune                           | yes                              | more false accepts               | measured in round 1                              |
+| Custom manifest on the stock model (cutoff, window) | yes                              | limited gain, more false accepts | round 1 recommendation                           |
+| microWakeWord retrain from scratch with real clips  | yes                              | may not beat the stock model     | round 1 Track C; did not beat it                 |
+| openWakeWord classifier with real clips             | yes                              | ceiling of the frozen embedding  | round 1 Track B; did not beat it                 |
+| Fine-tune the published microWakeWord model         | "no supported route"             | weights unavailable              | round 2, by patching the file in place; deployed |
+| openWakeWord verifier                               | no (pickle)                      |                                  | not tried                                        |
+| vsWakeWord training                                 | no (trainer private)             |                                  | not possible                                     |
+| vsWakeWord manifest edits (gates, phoneme targets)  | format accepted, effect untested | NoDerivatives licence            | not tried                                        |
+| Two same-engine slots, stock OR custom              | yes on the tablet                | false accepts add up             | measured in round 1; breaks Wakewright judging   |
+| Mixing engines across slots                         | no (one engine per tablet)       |                                  | ruled out                                        |

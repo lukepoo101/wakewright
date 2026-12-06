@@ -54,13 +54,13 @@ What it means for Wakewright's data:
 
 All times UTC on 2026-12-06.
 
-| Time     | Change                                                                                                                                                                                                                                                                | Model and manifest                                                   | Verification                                                                                       |
-| -------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | -------------------------------------------------------------------- | -------------------------------------------------------------------------------------------------- |
-| Before   | Fleet status of every tablet saved as a snapshot, kept outside any repository.                                                                                                                                                                                        |                                                                      |                                                                                                    |
-| 17:13:10 | **Office only.** The owner asked for an early test of round 2's `E4_pos2` soup on Office, the fleet leader. To keep Kitchen and Bedroom on stock, a temporary fleet profile was made (the owner's usual profile minus the Voice Satellite category) and both were moved onto it. Then the model was uploaded to Office. | `E4_pos2` soup, SHA-256 `60aa649d…fb0c58`; manifest 0.744 / 5 (386 bytes) | Office listed the custom model; neither Kitchen nor Bedroom had one.                               |
-| 17:15:49 | **All three tablets.** Kitchen and Bedroom moved back to the usual profile; the fleet copied the model to both; the temporary profile deleted.                                                                                                                        | same                                                                 | Both followers had the same two files (386 and 55,856 bytes).                                      |
-| 17:52:36 | **Fine-tune aligned.** Kitchen and Bedroom wake word Fine-tune set from +3 to 0 on each tablet (it is not synced), so the one manifest gives effective 0.67 (0.63 in playback) everywhere.                                                                            | no model change                                                      | Previous values recorded: Kitchen +3, Bedroom +3, Office 0.                                        |
-| 20:53:57 | **Swap to the fixed model.** `E5_clean_soup_tau2` with the high-recall manifest uploaded to Office as `alexa.json`, fleet sync triggered, checksums compared on every tablet, then each app restarted.                                                                 | `E5`, SHA-256 `d0b31c3a…eadaf`; manifest 0.644 / 5                    | Same checksums on all three; restarts at 20:54:23 (Bedroom), 20:54:31 (Kitchen), 20:54:40 (Office); each answered its health check again within about 8 seconds. |
+| Time     | Change                                                                                                                                                                                                                                                                                                                  | Model and manifest                                                        | Verification                                                                                                                                                     |
+| -------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Before   | Fleet status of every tablet saved as a snapshot, kept outside any repository.                                                                                                                                                                                                                                          |                                                                           |                                                                                                                                                                  |
+| 17:13:10 | **Office only.** The owner asked for an early test of round 2's `E4_pos2` soup on Office, the fleet leader. To keep Kitchen and Bedroom on stock, a temporary fleet profile was made (the owner's usual profile minus the Voice Satellite category) and both were moved onto it. Then the model was uploaded to Office. | `E4_pos2` soup, SHA-256 `60aa649d…fb0c58`; manifest 0.744 / 5 (386 bytes) | Office listed the custom model; neither Kitchen nor Bedroom had one.                                                                                             |
+| 17:15:49 | **All three tablets.** Kitchen and Bedroom moved back to the usual profile; the fleet copied the model to both; the temporary profile deleted.                                                                                                                                                                          | same                                                                      | Both followers had the same two files (386 and 55,856 bytes).                                                                                                    |
+| 17:52:36 | **Fine-tune aligned.** Kitchen and Bedroom wake word Fine-tune set from +3 to 0 on each tablet (it is not synced), so the one manifest gives effective 0.67 (0.63 in playback) everywhere.                                                                                                                              | no model change                                                           | Previous values recorded: Kitchen +3, Bedroom +3, Office 0.                                                                                                      |
+| 20:53:57 | **Swap to the fixed model.** `E5_clean_soup_tau2` with the high-recall manifest uploaded to Office as `alexa.json`, fleet sync triggered, checksums compared on every tablet, then each app restarted.                                                                                                                  | `E5`, SHA-256 `d0b31c3a…eadaf`; manifest 0.644 / 5                        | Same checksums on all three; restarts at 20:54:23 (Bedroom), 20:54:31 (Kitchen), 20:54:40 (Office); each answered its health check again within about 8 seconds. |
 
 Between 17:15:49 and 17:52:36 Kitchen and Bedroom ran `E4` at Fine-tune
 +3, an effective cutoff of 0.744 × 0.84 = 0.625 (0.588 in playback). From
@@ -83,17 +83,17 @@ the leader, including deletions, and compare files by checksum. So:
 
 The remote administration operations used, by purpose:
 
-| Operation                      | Purpose                                                                                     |
-| ------------------------------ | ------------------------------------------------------------------------------------------- |
-| Log in                         | get a session token (held only for the session)                                             |
-| Fleet status                   | read each tablet's role, profile and sync state; saved as the "before" snapshot             |
-| Profile create and assign      | the temporary profile for the Office-only step, then deleted                                |
-| Custom wake model upload       | put `alexa.tflite` and `alexa.json` on the leader as the custom microWakeWord model `alexa` |
-| Custom wake models manifest    | list each tablet's custom model files with size and checksum, to verify                     |
-| Fleet sync now                 | make followers sync at once                                                                 |
-| Settings patch                 | set a tablet's wake word Fine-tune                                                          |
-| Restart app                    | reload the wake word engine after overwriting a model                                       |
-| Delete custom wake model       | rollback (engine microWakeWord, id `alexa`)                                                 |
+| Operation                   | Purpose                                                                                     |
+| --------------------------- | ------------------------------------------------------------------------------------------- |
+| Log in                      | get a session token (held only for the session)                                             |
+| Fleet status                | read each tablet's role, profile and sync state; saved as the "before" snapshot             |
+| Profile create and assign   | the temporary profile for the Office-only step, then deleted                                |
+| Custom wake model upload    | put `alexa.tflite` and `alexa.json` on the leader as the custom microWakeWord model `alexa` |
+| Custom wake models manifest | list each tablet's custom model files with size and checksum, to verify                     |
+| Fleet sync now              | make followers sync at once                                                                 |
+| Settings patch              | set a tablet's wake word Fine-tune                                                          |
+| Restart app                 | reload the wake word engine after overwriting a model                                       |
+| Delete custom wake model    | rollback (engine microWakeWord, id `alexa`)                                                 |
 
 The same can be done by hand on the leader under Voice Satellite, Wake
 Word, Custom Models.
@@ -110,12 +110,12 @@ The package (`round2/deploy/E5_clean_soup_tau2/` in the experiment
 repository) holds the model and four manifests. They are the stock v2
 manifest with only the cutoff changed:
 
-| File                          | Operating point                 | Assumes tablet at          | Scale, normal / playback | `probability_cutoff` | Effective cutoff, normal / playback | SHA-256 (prefix) |
-| ----------------------------- | ------------------------------- | -------------------------- | ------------------------ | -------------------- | ----------------------------------- | ---------------- |
-| `alexa.json` (recommended)    | balanced (≤ 1.0 Role 3 FA/h)    | Very sensitive, Fine-tune 0 | 0.90 / 0.85             | 0.722                | 0.650 / 0.614                       | `51b8e1f8`       |
-| `alexa_very_plus3.json`       | balanced                        | Very sensitive, Fine-tune +3 | 0.84 / 0.79            | 0.774                | 0.650 / 0.611                       | `a3c556cb`       |
-| `alexa_lowfa_very0.json`      | low-FA (≤ 0.5)                  | Very sensitive, Fine-tune 0 | 0.90 / 0.85             | 0.800                | 0.720 / 0.680                       | `2c638aa7`       |
-| `alexa_highrecall_very0.json` | high-recall (≤ 1.5); **deployed** | Very sensitive, Fine-tune 0 | 0.90 / 0.85           | 0.644                | 0.580 / 0.547                       | `50e200e4`       |
+| File                          | Operating point                   | Assumes tablet at            | Scale, normal / playback | `probability_cutoff` | Effective cutoff, normal / playback | SHA-256 (prefix) |
+| ----------------------------- | --------------------------------- | ---------------------------- | ------------------------ | -------------------- | ----------------------------------- | ---------------- |
+| `alexa.json` (recommended)    | balanced (≤ 1.0 Role 3 FA/h)      | Very sensitive, Fine-tune 0  | 0.90 / 0.85              | 0.722                | 0.650 / 0.614                       | `51b8e1f8`       |
+| `alexa_very_plus3.json`       | balanced                          | Very sensitive, Fine-tune +3 | 0.84 / 0.79              | 0.774                | 0.650 / 0.611                       | `a3c556cb`       |
+| `alexa_lowfa_very0.json`      | low-FA (≤ 0.5)                    | Very sensitive, Fine-tune 0  | 0.90 / 0.85              | 0.800                | 0.720 / 0.680                       | `2c638aa7`       |
+| `alexa_highrecall_very0.json` | high-recall (≤ 1.5); **deployed** | Very sensitive, Fine-tune 0  | 0.90 / 0.85              | 0.644                | 0.580 / 0.547                       | `50e200e4`       |
 
 The deployed manifest, without the stock author and website fields:
 
@@ -141,12 +141,12 @@ scale is 0.90 at Fine-tune 0 and falls by 0.02 per step (0.84 at +3,
 0.70 at +10), and by a further 0.05 while the kiosk plays audio
 ([background](background.md#sensitivity-and-cutoff-maths)). Checks:
 
-| Manifest | × normal scale     | × playback scale    |
-| -------- | ------------------ | ------------------- |
-| 0.722    | × 0.90 = 0.6498    | × 0.85 = 0.6137     |
-| 0.774    | × 0.84 = 0.6502    | × 0.79 = 0.6115     |
-| 0.800    | × 0.90 = 0.720     | × 0.85 = 0.680      |
-| 0.644    | × 0.90 = 0.5796    | × 0.85 = 0.5474     |
+| Manifest     | × normal scale                 | × playback scale               |
+| ------------ | ------------------------------ | ------------------------------ |
+| 0.722        | × 0.90 = 0.6498                | × 0.85 = 0.6137                |
+| 0.774        | × 0.84 = 0.6502                | × 0.79 = 0.6115                |
+| 0.800        | × 0.90 = 0.720                 | × 0.85 = 0.680                 |
+| 0.644        | × 0.90 = 0.5796                | × 0.85 = 0.5474                |
 | 0.744 (`E4`) | × 0.90 = 0.670; × 0.84 = 0.625 | × 0.85 = 0.632; × 0.79 = 0.588 |
 
 To choose:
