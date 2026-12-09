@@ -30,6 +30,7 @@ from wakewright_worker.judges import (
     Setting,
     Settings,
     TemporaryFailure,
+    gain,
     number_setting,
     text_setting,
 )
@@ -99,6 +100,7 @@ class ElevenLabsJudge(SpeechToTextJudge):
             help="How long to wait for an answer before trying the clip again later.",
             affects_verdict=False,
         ),
+        *gain.SETTINGS,
     )
 
     def __init__(self, *, url: str = API, transport: httpx.BaseTransport | None = None) -> None:
@@ -106,13 +108,14 @@ class ElevenLabsJudge(SpeechToTextJudge):
         self._transport = transport
 
     def judge(self, clip: Clip, settings: Settings) -> JudgeResult:
+        sent, applied = gain.for_transcription(clip, settings)
         try:
-            body = self._request(clip, settings)
+            body = self._request(sent, settings)
         except CannotTranscribe as e:
-            return JudgeResult("abstain", detail=e.detail)
+            return applied.stamp(JudgeResult("abstain", detail=e.detail))
         raw = str(body.get("text") or "").strip()
         heard = contains(spoken_text(body), clip.wake_word)
-        return JudgeResult("yes" if heard else "no", transcript=raw)
+        return applied.stamp(JudgeResult("yes" if heard else "no", transcript=raw))
 
     def transcribe(self, clip: Clip, settings: Settings) -> str:
         return spoken_text(self._request(clip, settings))

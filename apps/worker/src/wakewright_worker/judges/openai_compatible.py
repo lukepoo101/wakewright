@@ -23,6 +23,7 @@ from wakewright_worker.judges import (
     Setting,
     Settings,
     TemporaryFailure,
+    gain,
     number_setting,
     text_setting,
 )
@@ -90,16 +91,19 @@ class OpenAICompatibleJudge(SpeechToTextJudge):
             help="How long to wait for an answer before trying the clip again later.",
             affects_verdict=False,
         ),
+        *gain.SETTINGS,
     )
 
     def __init__(self, *, transport: httpx.BaseTransport | None = None) -> None:
         self._transport = transport
 
     def judge(self, clip: Clip, settings: Settings) -> JudgeResult:
+        sent, applied = gain.for_transcription(clip, settings)
         try:
-            return verdict_from_transcript(self.transcribe(clip, settings), clip.wake_word)
+            transcript = self.transcribe(sent, settings)
         except CannotTranscribe as e:
-            return JudgeResult("abstain", detail=e.detail)
+            return applied.stamp(JudgeResult("abstain", detail=e.detail))
+        return applied.stamp(verdict_from_transcript(transcript, clip.wake_word))
 
     def transcribe(self, clip: Clip, settings: Settings) -> str:
         base = text_setting(settings, "base_url").rstrip("/")
