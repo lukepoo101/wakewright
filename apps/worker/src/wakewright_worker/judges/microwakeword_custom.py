@@ -89,6 +89,8 @@ def model_path(root: Path, raw: str) -> Path:
     `.tflite` file inside it."""
     if not raw:
         raise TemporaryFailure("set the model path: a .tflite file in the custom model directory")
+    if "\0" in raw:
+        raise TemporaryFailure("the model path must not contain a NUL character")
     if (
         PurePosixPath(raw).is_absolute()
         or PureWindowsPath(raw).is_absolute()

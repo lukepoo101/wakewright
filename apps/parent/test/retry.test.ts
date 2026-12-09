@@ -188,6 +188,24 @@ describe("implicit retry miss: on clips in the API", () => {
     });
     expect(clips.find((c) => c.id === "u-unsure")?.judging.outcome).toBe("uncertain");
 
+    // A filtered page of near misses spread over an hour: each looks only
+    // in its own window, and the fired clips are not on the page.
+    const near = await (await t.request("/api/v1/clips?kind=near_miss&pageSize=100")).json();
+    expect(
+      Object.fromEntries(
+        near.clips.map((c: { id: string; implicitRetryMiss: boolean }) => [
+          c.id,
+          c.implicitRetryMiss,
+        ]),
+      ),
+    ).toEqual({
+      "a-near": true,
+      "b-near": false,
+      "c-near": false,
+      "d-near": false,
+      "w-near": false,
+    });
+
     // Paged one at a time, each clip still finds its retry.
     const one = await (await t.request("/api/v1/clips?pageSize=1&page=12")).json();
     expect(one.clips).toMatchObject([{ id: "a-near", implicitRetryMiss: true }]);

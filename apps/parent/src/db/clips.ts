@@ -218,18 +218,41 @@ export function clipNeighbours(
 
 /**
  * The fired clips the judges say yes to that could be retries of any of
- * `rows` (retry.ts): same device, from RETRY_MIN_MS to RETRY_MAX_MS after
+ * `rows` (retry.ts): on the same device, RETRY_MIN_MS to RETRY_MAX_MS after
  * a near miss or uncertain clip among them. Matching is left to retry.ts;
- * this only narrows the clips to look at.
+ * this only narrows the clips to look at. Each such clip gets its own
+ * window, so the device-and-time index reads only those few seconds, however
+ * far apart the clips on a filtered page are; outcomes are then computed
+ * only when some fired clip is in a window.
  */
 export function possibleRetries(
   db: Database,
   rows: readonly ClipListRow[],
   ctx: OutcomeContext,
 ): RetryClip[] {
-  const missed = rows.filter((r) => couldBeMissed({ kind: r.capture_reason, outcome: r.outcome }));
-  if (missed.length === 0) return [];
-  const times = missed.map((r) => Date.parse(r.captured_at));
+  const windows = rows
+    .filter((r) => couldBeMissed({ kind: r.capture_reason, outcome: r.outcome }))
+    .map((r) => {
+      const at = Date.parse(r.captured_at);
+      return {
+        d: r.device_id,
+        f: new Date(at + RETRY_MIN_MS).toISOString(),
+        t: new Date(at + RETRY_MAX_MS).toISOString(),
+      };
+    });
+  if (windows.length === 0) return [];
+  const fired = db
+    .query<{ id: string }, [string]>(
+      `SELECT DISTINCT f.id FROM json_each(?) w
+       JOIN clips f INDEXED BY clips_device_time
+         ON f.device_id = json_extract(w.value, '$.d')
+        AND f.captured_at >= json_extract(w.value, '$.f')
+        AND f.captured_at <= json_extract(w.value, '$.t')
+       WHERE f.capture_reason = 'fired'`,
+    )
+    .all(JSON.stringify(windows))
+    .map((r) => r.id);
+  if (fired.length === 0) return [];
   const all = clipsWithJudging(ctx);
   return db
     .query<
@@ -245,16 +268,9 @@ export function possibleRetries(
     >(
       `SELECT c.id, c.device_id, c.wake_word, c.captured_at, c.capture_reason, c.outcome
        FROM ${all.sql}
-       WHERE c.capture_reason = 'fired' AND c.outcome = 'yes'
-         AND c.device_id IN (SELECT value FROM json_each($devices))
-         AND c.captured_at >= $from AND c.captured_at <= $to`,
+       WHERE c.id IN (SELECT value FROM json_each($ids)) AND c.outcome = 'yes'`,
     )
-    .all({
-      ...all.params,
-      devices: JSON.stringify([...new Set(missed.map((r) => r.device_id))]),
-      from: new Date(Math.min(...times) + RETRY_MIN_MS).toISOString(),
-      to: new Date(Math.max(...times) + RETRY_MAX_MS).toISOString(),
-    })
+    .all({ ...all.params, ids: JSON.stringify(fired) })
     .map((r) => ({
       id: r.id,
       deviceId: r.device_id,

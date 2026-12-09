@@ -177,6 +177,7 @@ def test_the_model_loads_once_and_resets_for_each_clip(tmp_path: Path) -> None:
         ("C:\\models\\x.tflite", "relative"),
         ("mine.onnx", ".tflite"),
         ("missing.tflite", "no model file"),
+        ("mine\0.tflite", "NUL"),
     ],
 )
 def test_bad_model_paths_pause_the_judge(tmp_path: Path, path: str, message: str) -> None:
