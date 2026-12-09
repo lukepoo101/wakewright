@@ -14,7 +14,8 @@ not change unless asked):
   MIN_CONTRAST_DB above its noise floor.
 - The gain is what brings that level to `target_dbfs`, never negative (a
   loud clip is left as it is), at most `max_gain_db`, and small enough that
-  the peak stays at or below PEAK_CEILING_DBFS, so no clipping is added.
+  the peak stays at or below PEAK_CEILING_DBFS (a whole sample of at most
+  PEAK_CEILING after rounding), so no clipping is added.
 - Only the in-memory copy handed to the backend changes. The stored clip,
   and every other judge, get the clip as it was recorded.
 - The result says it was normalised and by how much (`gain_normalized`,
@@ -39,6 +40,8 @@ ACTIVE_SHARE = 0.2
 SPEECH_FLOOR_DBFS = -55.0
 MIN_CONTRAST_DB = 6.0
 PEAK_CEILING_DBFS = -1.0
+# The largest sample at or below the ceiling: 29204, -1.0001 dBFS.
+PEAK_CEILING = math.floor(32768 * 10 ** (PEAK_CEILING_DBFS / 20))
 DEFAULT_TARGET_DBFS = -20.0
 DEFAULT_MAX_GAIN_DB = 18.0
 
@@ -94,7 +97,10 @@ def _db(power: float) -> float:
 
 
 def speech_level_dbfs(clip: Clip) -> tuple[float, float]:
-    """The RMS level of the clip's loudest frames and of its noise floor, in dBFS."""
+    """The RMS level of the clip's loudest frames and of its noise floor, in
+    dBFS; -inf for both when the clip is empty."""
+    if clip.samples.size == 0:
+        return -math.inf, -math.inf
     x = clip.float32().astype(np.float64)
     n = max(1, len(x) // FRAME_SAMPLES)
     frames = x[: n * FRAME_SAMPLES].reshape(n, -1) if len(x) >= FRAME_SAMPLES else x[None, :]
@@ -104,14 +110,20 @@ def speech_level_dbfs(clip: Clip) -> tuple[float, float]:
 
 
 def gain_db(clip: Clip, target_dbfs: float, max_gain_db: float) -> float:
-    """The gain to apply, in dB, rounded to 0.01 dB; 0 when the clip has no speech."""
+    """The gain to apply, in dB, rounded down to 0.01 dB; 0 when the clip has
+    no speech or a setting is not a finite number."""
+    if not (math.isfinite(target_dbfs) and math.isfinite(max_gain_db)):
+        return 0.0
     speech, floor = speech_level_dbfs(clip)
-    if speech < SPEECH_FLOOR_DBFS or speech - floor < MIN_CONTRAST_DB:
+    if not (speech >= SPEECH_FLOOR_DBFS and speech - floor >= MIN_CONTRAST_DB):
         return 0.0
     peak = int(np.max(np.abs(clip.samples.astype(np.int32))))
-    headroom = PEAK_CEILING_DBFS - 20 * math.log10(peak / 32768)
+    if peak == 0:
+        return 0.0
+    # Against PEAK_CEILING less half a sample, so that rounding the scaled
+    # peak to a whole sample cannot take it past the ceiling.
+    headroom = 20 * math.log10((PEAK_CEILING - 0.5) / peak)
     gain = min(target_dbfs - speech, max_gain_db, headroom)
-    # Round down, so the rounded gain never passes the peak ceiling.
     return max(0.0, math.floor(gain * 100) / 100)
 
 

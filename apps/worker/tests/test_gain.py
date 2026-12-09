@@ -17,7 +17,13 @@ from wakewright_worker.audio import SAMPLE_RATE, Clip, noise, silence, write_wav
 from wakewright_worker.client import Result
 from wakewright_worker.judges import JudgeResult, Settings
 from wakewright_worker.judges.elevenlabs import ElevenLabsJudge
-from wakewright_worker.judges.gain import Gain, for_transcription, gain_db, speech_level_dbfs
+from wakewright_worker.judges.gain import (
+    PEAK_CEILING,
+    Gain,
+    for_transcription,
+    gain_db,
+    speech_level_dbfs,
+)
 from wakewright_worker.judges.openai_compatible import OpenAICompatibleJudge
 from wakewright_worker.judges.speech import SpeechToTextJudge
 
@@ -119,6 +125,7 @@ def test_very_quiet_speech_is_raised_by_at_most_the_cap() -> None:
     "samples",
     [
         pytest.param(silence(), id="digital silence"),
+        pytest.param(silence(0), id="no samples at all"),
         pytest.param(noise(level=10 ** (-65 / 20)), id="noise at -65 dBFS"),
         pytest.param(words_at(-60, floor_dbfs=-90), id="words below the speech floor"),
         # Steady noise loud enough to measure is still not speech: no contrast.
@@ -130,6 +137,18 @@ def test_silence_and_steady_noise_are_never_raised(samples: npt.NDArray[np.int16
     sent, gain = for_transcription(clip, ON)
     assert sent is clip
     assert gain == Gain(normalized=True, applied_db=0.0)
+
+
+def test_an_empty_clip_measures_as_silence() -> None:
+    assert speech_level_dbfs(Clip("alexa", silence(0))) == (-math.inf, -math.inf)
+    assert gain_db(Clip("alexa", silence(0)), -20, 18) == 0.0
+
+
+@pytest.mark.parametrize("bad", [math.nan, math.inf, -math.inf])
+def test_a_setting_that_is_not_a_finite_number_gives_no_gain(bad: float) -> None:
+    clip = Clip("alexa", words_at(-30))
+    assert gain_db(clip, bad, 18) == 0.0
+    assert gain_db(clip, -20, bad) == 0.0
 
 
 def test_loud_speech_is_left_as_it_is() -> None:
@@ -151,6 +170,21 @@ def test_the_peak_is_kept_below_minus_one_dbfs() -> None:
     sent, _ = for_transcription(clip, ON | {"target_dbfs": -6, "max_gain_db": 30})
     assert peak_dbfs(sent.samples) <= -1.0
     assert int(np.max(np.abs(sent.samples.astype(np.int32)))) < 32767
+
+
+@pytest.mark.parametrize("peak", [1000, 5000, 10_000, 14_602, 20_000, 29_000])
+def test_rounding_never_takes_the_peak_past_the_ceiling(peak: int) -> None:
+    # Speech quiet enough to be raised to the ceiling, with peaks of either sign.
+    samples = words_at(-45)
+    samples[SAMPLE_RATE] = peak
+    samples[SAMPLE_RATE + 1] = -peak
+    clip = Clip("alexa", samples)
+    sent, gain = for_transcription(clip, ON | {"target_dbfs": -6, "max_gain_db": 30})
+    top = int(np.max(np.abs(sent.samples.astype(np.int32))))
+    assert top <= PEAK_CEILING == 29204
+    assert peak_dbfs(sent.samples) <= -1.0
+    if peak < 29_000:
+        assert gain.applied_db > 0
 
 
 def test_only_the_transcribed_copy_changes() -> None:

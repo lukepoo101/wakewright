@@ -272,7 +272,7 @@ function SettingsSummary({ judge, type }: { judge: Judge; type: JudgeType }) {
             ? judge.secrets[f.key]
               ? "set"
               : "not set"
-            : formatValue(judge.settings[f.key] ?? null, f);
+            : formatValue(savedValue(judge, f), f);
         return (
           <li key={f.key}>
             <span className={styles.muted}>{f.label}:</span>{" "}
@@ -719,9 +719,18 @@ function initialValues(type: JudgeType | undefined, judge: Judge | undefined) {
   const out: Record<string, SettingValue> = {};
   for (const f of type?.settings ?? []) {
     if (f.type === "secret") continue;
-    out[f.key] = judge ? (judge.settings[f.key] ?? null) : f.default;
+    out[f.key] = judge ? savedValue(judge, f) : f.default;
   }
   return out;
+}
+
+/**
+ * A judge's saved value of a setting. A setting its type added after the
+ * judge was last saved has no value yet: show its default, which is what
+ * the worker uses. A value the owner cleared stays cleared.
+ */
+function savedValue(judge: Judge, f: JudgeType["settings"][number]): SettingValue {
+  return Object.hasOwn(judge.settings, f.key) ? (judge.settings[f.key] ?? null) : f.default;
 }
 
 function SettingInput({
