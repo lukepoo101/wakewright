@@ -79,3 +79,41 @@ def test_every_pinned_wake_word_model_runs(judges: dict[str, Judge], name: str) 
     for word in judge.wake_words:
         assert judge.judge(Clip(word, noise()), {}).verdict == "no"
     assert judge.judge(Clip("computer", noise()), {}).verdict == "abstain"
+
+
+def test_an_own_model_judges_as_the_bundled_one_does(
+    judges: dict[str, Judge], tmp_path: Path
+) -> None:
+    """Control: the bundled alexa model, run as an owner's own model with its
+    manifest's cut-off and window, gives the bundled judge's scores."""
+    import json
+    import shutil
+
+    from wakewright_worker.judges.microwakeword import WAKE_WORDS
+    from wakewright_worker.judges.microwakeword_custom import CustomMicroWakeWordJudge
+
+    root = Path(os.environ.get("WAKEWRIGHT_WORKER__CACHE_DIR") or default_cache_dir())
+    pinned = ModelCache(root)
+    manifest, model = WAKE_WORDS["alexa"]
+    micro = json.loads(pinned.path(manifest).read_text(encoding="utf-8"))["micro"]
+    own_cache = ModelCache(tmp_path)
+    own_cache.custom_root.mkdir(parents=True)
+    shutil.copyfile(pinned.path(model), own_cache.custom_root / "alexa.tflite")
+    own = CustomMicroWakeWordJudge(own_cache)
+    own.prepare()
+    settings = {
+        "model_path": "alexa.tflite",
+        "wake_word": "alexa",
+        "probability_cutoff": micro["probability_cutoff"],
+        "sliding_window_size": micro["sliding_window_size"],
+    }
+    for audio in CLIPS.values():
+        clip = Clip("alexa", audio)
+        bundled = judges["microwakeword"].judge(clip, {})
+        mine = own.judge(clip, settings)
+        assert (mine.verdict, mine.score, mine.threshold) == (
+            bundled.verdict,
+            bundled.score,
+            bundled.threshold,
+        )
+    assert own.judge(Clip("okay_nabu", noise()), settings).verdict == "abstain"

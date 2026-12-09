@@ -23,6 +23,7 @@ PREFIX = "WAKEWRIGHT_WORKER__"
 JUDGE_NAMES = (
     "openwakeword",
     "microwakeword",
+    "microwakeword-custom",
     "stt",
     "openai-compatible",
     "elevenlabs",

@@ -1,5 +1,6 @@
 import type { Database } from "bun:sqlite";
 import type { Outcome } from "../outcome.ts";
+import { couldBeMissed, RETRY_MAX_MS, RETRY_MIN_MS, type RetryClip } from "../retry.ts";
 import {
   clipsWithJudging,
   DISSENT,
@@ -213,6 +214,55 @@ export function clipNeighbours(
     )
     .get(params);
   return { newer: newer?.id ?? null, older: older?.id ?? null };
+}
+
+/**
+ * The fired clips the judges say yes to that could be retries of any of
+ * `rows` (retry.ts): same device, from RETRY_MIN_MS to RETRY_MAX_MS after
+ * a near miss or uncertain clip among them. Matching is left to retry.ts;
+ * this only narrows the clips to look at.
+ */
+export function possibleRetries(
+  db: Database,
+  rows: readonly ClipListRow[],
+  ctx: OutcomeContext,
+): RetryClip[] {
+  const missed = rows.filter((r) => couldBeMissed({ kind: r.capture_reason, outcome: r.outcome }));
+  if (missed.length === 0) return [];
+  const times = missed.map((r) => Date.parse(r.captured_at));
+  const all = clipsWithJudging(ctx);
+  return db
+    .query<
+      {
+        id: string;
+        device_id: string;
+        wake_word: string;
+        captured_at: string;
+        capture_reason: "fired";
+        outcome: Outcome;
+      },
+      Record<string, string | number>
+    >(
+      `SELECT c.id, c.device_id, c.wake_word, c.captured_at, c.capture_reason, c.outcome
+       FROM ${all.sql}
+       WHERE c.capture_reason = 'fired' AND c.outcome = 'yes'
+         AND c.device_id IN (SELECT value FROM json_each($devices))
+         AND c.captured_at >= $from AND c.captured_at <= $to`,
+    )
+    .all({
+      ...all.params,
+      devices: JSON.stringify([...new Set(missed.map((r) => r.device_id))]),
+      from: new Date(Math.min(...times) + RETRY_MIN_MS).toISOString(),
+      to: new Date(Math.max(...times) + RETRY_MAX_MS).toISOString(),
+    })
+    .map((r) => ({
+      id: r.id,
+      deviceId: r.device_id,
+      wakeWord: r.wake_word,
+      capturedAt: r.captured_at,
+      kind: r.capture_reason,
+      outcome: r.outcome,
+    }));
 }
 
 /** Every engine any stored clip reports, for the engine filter. */

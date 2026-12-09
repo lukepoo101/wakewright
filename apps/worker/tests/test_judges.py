@@ -80,6 +80,7 @@ def test_versions_name_the_model_and_logic() -> None:
     assert versions == {
         "openwakeword": "v0.5.1+1",
         "microwakeword": "v2@40ff33f+1",
+        "microwakeword-custom": "custom+1",
         "stt": "parakeet-tdt-0.6b-v2@0bbb45a+1",
         "openai-compatible": "openai-compatible+1",
         "elevenlabs": "elevenlabs+1",

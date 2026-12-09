@@ -110,7 +110,9 @@ parent weighs their votes into an outcome per clip.
   uncertain, not enough evidence, waiting) and disagreement with the
   device (likely false wake, likely missed wake word) are computed in SQL
   from each judge's latest result, so the clip list filters on them and a
-  new weight applies at once ([ADR 0016](adr/0016-judging-queue-and-agreement.md),
+  new weight applies at once. Implicit retry misses (`retry.ts`: a near
+  miss or uncertain clip followed within 1 to 8 s by a fired yes on the same
+  device) are derived from those outcomes for the clips being sent ([ADR 0016](adr/0016-judging-queue-and-agreement.md),
   [ADR 0019](adr/0019-configurable-weighted-judges.md)).
   `docs/api/worker-v1.openapi.json` is the committed wire format.
 - **Backups**: `Bun.cron` runs `VACUUM INTO /data/backups/wakewright-YYYYMMDD.sqlite3`

@@ -73,6 +73,14 @@ miss the outcome says yes to).
 Outcomes are computed when they are read, so changing a weight, the margin
 or the minimum changes every outcome at once and judges nothing again.
 
+A clip is also flagged as an **implicit retry miss** (`implicitRetryMiss`
+on each clip in the API, `src/retry.ts`) when what happened next suggests
+the device missed it: it is a near miss or its outcome is uncertain, and
+1 to 8 seconds later the same device recorded a fired clip of the same
+wake word that the outcome says yes to. People say the wake word again
+when nothing happens. The flag is derived from stored clips and outcomes
+when clips are read, never stored, so it follows weight and rule changes.
+
 "Can run now" means a connected worker (or one seen in the last day) offers
 the judge's type and may run it, the judge is not paused after a failure
 and is not at its daily limit. A broken or rate-limited judge therefore
@@ -127,6 +135,38 @@ pauses the judge, so clips are never written off while credit runs out.
 Saving new settings or turning the judge on again tries it at once. A clip
 that keeps failing on its own while others work is given up on with a
 "can't tell" after five attempts.
+
+## Your own microWakeWord model
+
+The `microwakeword-custom` type runs a microWakeWord `.tflite` model you
+supply, so you can compare a model you are training with the other judges
+on your real clips. Put the file in the worker's custom model directory,
+`custom-models` in its cache directory (`/cache/custom-models` in the
+image), and add a judge of this type with:
+
+| Setting             | Meaning                                                                          |
+| ------------------- | -------------------------------------------------------------------------------- |
+| Model file          | the file's path relative to the custom model directory; it must stay inside it   |
+| Wake word           | the wake word it listens for; clips of any other wake word get "can't tell"      |
+| Probability cut-off | 0.01 to 0.99, default 0.65: yes when the sliding-window mean is above it         |
+| Sliding window      | 1 to 100 model steps, default 5: how many consecutive probabilities are averaged |
+
+The clip runs through the same audio frontend as `microwakeword`; the
+score is the highest mean of `window` consecutive model probabilities in
+the clip, shown with the cut-off as its threshold. Run with the cut-off
+and window from a bundled model's manifest, a bundled model gives exactly
+the `microwakeword` judge's scores.
+
+**Give it weight 0 to run it in the shadow**: it judges every clip of its
+wake word and its verdicts and scores show on each clip page, but it never
+changes an outcome, a score, the minimum or anything that waits. Give it a
+weight later and its stored verdicts count at once.
+
+A missing file, a path outside the directory (including through a symbolic
+link), a file that is not a TensorFlow Lite model or a bad setting pauses
+the judge with the reason on this page instead of writing clips off; it
+tries again once you fix it. Replacing the file under the same name does
+not judge clips again: give each new model a new file name.
 
 ## The cloud speech-to-text types
 

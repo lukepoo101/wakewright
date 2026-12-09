@@ -33,6 +33,10 @@ Notes on each licence, as checked on 2026-11-18:
 - **Parakeet TDT 0.6B v2**: NVIDIA publishes the model under CC-BY-4.0
   (attribution); the ONNX export keeps that licence.
 
+The `microwakeword-custom` judge runs a model file you put in the worker's
+custom model directory yourself ([judges.md](judges.md#your-own-microwakeword-model));
+nothing is downloaded for it and its licence is yours to check.
+
 Libraries the worker runs them with are ordinary dependencies, all under
 permissive licences checked by `apps/worker/scripts/check_licences.py`:
 onnxruntime (MIT), onnx-asr (MIT), pymicro-wakeword and pymicro-features

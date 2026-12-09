@@ -35,10 +35,13 @@ def test_the_registry_holds_the_configurable_types() -> None:
         assert t.version
         keys = [s.key for s in t.settings]
         assert len(keys) == len(set(keys))
-        # Only the cloud types send audio away. They have settings, and so has
-        # every speech-to-text type: its opt-in gain normalisation.
+        # Only the cloud types send audio away. They, every speech-to-text type
+        # (its opt-in gain normalisation), and the owner's own microWakeWord
+        # model are the types with settings.
         assert t.external == (t.id in ("openai-compatible", "elevenlabs", "audio-question"))
-        assert bool(t.settings) == (t.external or t.kind == "speech_to_text")
+        assert bool(t.settings) == (
+            t.external or t.kind == "speech_to_text" or t.id == "microwakeword-custom"
+        )
         if t.kind == "speech_to_text":
             assert {"normalize_gain", "target_dbfs", "max_gain_db"} <= set(keys)
 

@@ -68,6 +68,26 @@ const LISTENING = {
     field({ key: "prompt", type: "long_text", placeholder: `Does it say "{wake_word}"?\n...` }),
   ],
 };
+// The owner's own microWakeWord model, as the worker offers it.
+const CUSTOM = {
+  id: "microwakeword-custom",
+  version: "custom+1",
+  name: "microWakeWord (own model)",
+  kind: "wake_word_model",
+  wakeWords: null,
+  settings: [
+    field({ key: "model_path", type: "text", required: true }),
+    field({ key: "wake_word", type: "text", required: true }),
+    field({
+      key: "probability_cutoff",
+      type: "number",
+      default: 0.65,
+      minimum: 0.01,
+      maximum: 0.99,
+    }),
+    field({ key: "sliding_window_size", type: "number", default: 5, minimum: 1, maximum: 100 }),
+  ],
+};
 const SECRET = "sk-a-real-looking-secret-0123456789";
 
 type Job = {
@@ -114,6 +134,17 @@ describe("the weighted outcome", () => {
     });
     // A minimum of 0 still needs a vote.
     expect(weigh([v("abstain", 1)], { margin: 0.5, minimum: 0 }).outcome).toBe("not_enough");
+  });
+
+  test("a weight-0 judge changes nothing, whatever it says", () => {
+    const counted = [v("yes", 1), v("no", 0.3), v("yes", 0.3)];
+    const plain = weigh(counted, DEFAULT_RULE);
+    for (const shadow of [v("no", 0), v("yes", 0), v("abstain", 0)]) {
+      expect(weigh([...counted, shadow], DEFAULT_RULE)).toEqual(plain);
+      expect(weigh([...counted, shadow, shadow], DEFAULT_RULE, true)).toEqual(
+        weigh(counted, DEFAULT_RULE, true),
+      );
+    }
   });
 
   test("waiting keeps a provisional outcome, confidence and dissent", () => {
@@ -578,6 +609,98 @@ describe("judges in the API", () => {
     expect(clip.judges.results).toContainEqual(
       expect.objectContaining({ judgeId: judge.id, kind: "listening", transcript: note }),
     );
+  });
+
+  test("a shadow judge (weight 0) runs and is shown, but never changes an outcome", async () => {
+    const t = await parent();
+    // Speech to text answers first, alternately yes and no.
+    const first = await t.claim("w1", [STT]);
+    for (const [i, job] of first.entries()) {
+      expect(await t.answer(job, [t.result("stt", STT, i % 2 ? "no" : "yes")])).toBe(204);
+    }
+    const judging = async () => {
+      const { clips } = await (await t.request("/api/v1/clips?pageSize=100")).json();
+      return Object.fromEntries(
+        clips.map((c: { id: string; judging: unknown }) => [c.id, c.judging]),
+      ) as Record<string, Record<string, unknown>>;
+    };
+    const status = async () => {
+      const s = await (await t.request("/api/v1/judging")).json();
+      return [s.judged, s.yes, s.no, s.uncertain, s.notEnough, s.waiting, s.dissent];
+    };
+    const before = await judging();
+    const statusBefore = await status();
+    expect(Object.values(before).map((j) => j.outcome)).toEqual(["yes", "no", "yes", "no"]);
+
+    await t.claim("w1", [STT, CUSTOM], 1);
+    t.clock.now += LEASE_MS + 1;
+    const res = await t.request("/api/v1/judges", {
+      json: {
+        name: "Own model",
+        type: CUSTOM.id,
+        weight: 0,
+        settings: { model_path: "mine.tflite", wake_word: "alexa" },
+      },
+    });
+    expect(res.status).toBe(201);
+    const shadow = (await res.json()).judge as { id: string };
+    // Not counted, so no clip waits for it...
+    expect(await judging()).toEqual(before);
+    // ...but a worker is still given every clip for it, with its settings.
+    const jobs = await t.claim("w1", [STT, CUSTOM]);
+    expect(jobs).toHaveLength(4);
+    for (const job of jobs) {
+      expect(job.judges).toEqual([
+        {
+          instance: shadow.id,
+          type: CUSTOM.id,
+          settings: {
+            model_path: "mine.tflite",
+            wake_word: "alexa",
+            probability_cutoff: 0.65,
+            sliding_window_size: 5,
+          },
+        },
+      ]);
+    }
+    // It disagrees with speech to text on every clip.
+    for (const job of jobs) {
+      const stt = before[job.clipId]?.outcome;
+      const verdict = stt === "yes" ? "no" : "yes";
+      const extra = { score: verdict === "yes" ? 0.91 : 0.12, threshold: 0.65, transcript: null };
+      expect(await t.answer(job, [t.result(shadow.id, CUSTOM, verdict, extra)])).toBe(204);
+    }
+    // Outcome, score, weights, vote counts and dissent are all as before.
+    expect(await judging()).toEqual(before);
+    expect(await status()).toEqual(statusBefore);
+    const clipId = (jobs[0] as Job).clipId;
+    const detail = await (await t.request(`/api/v1/clips/${clipId}`)).json();
+    expect(detail.clip.judging).toEqual(before[clipId]);
+    // Only the default wake word judges no worker offers here are pending.
+    expect(detail.judges.pending.map((p: { judgeId: string }) => p.judgeId).sort()).toEqual([
+      "microwakeword",
+      "openwakeword",
+    ]);
+    expect(detail.judges.results).toContainEqual(
+      expect.objectContaining({
+        judgeId: shadow.id,
+        type: CUSTOM.id,
+        kind: "wake_word_model",
+        weight: 0,
+        status: "not_counted",
+        current: true,
+        threshold: 0.65,
+      }),
+    );
+    const stored = detail.judges.results.find((r: { judgeId: string }) => r.judgeId === shadow.id);
+    expect(stored.score).toBe(stored.verdict === "yes" ? 0.91 : 0.12);
+    // Counted results come first; the shadow judge is listed after them.
+    expect(detail.judges.results.at(-1).judgeId).toBe(shadow.id);
+
+    // Given a weight, the same stored verdicts count at once.
+    await t.request(`/api/v1/judges/${shadow.id}`, { method: "PATCH", json: { weight: 1 } });
+    const counted = await judging();
+    expect(Object.values(counted).every((j) => j.outcome === "uncertain")).toBe(true);
   });
 
   test("deleting stops it running and counting but keeps its verdicts on the clip page", async () => {
