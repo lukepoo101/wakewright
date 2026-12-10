@@ -37,6 +37,8 @@ export function parseDigestChallenge(values: readonly string[]): DigestChallenge
     const realm = fields.get("realm");
     const nonce = fields.get("nonce");
     if (realm === undefined || !nonce) continue;
+    // They are quoted back in the Authorization header.
+    if (/["\\\r\n]/.test(realm) || /["\\\r\n]/.test(nonce)) continue;
     return { realm, nonce };
   }
   return null;
@@ -249,9 +251,24 @@ export class AudioTrackError extends Error {
 /**
  * The audio track of a DESCRIBE answer: AAC-LC in RFC 3640 AAC-hbr mode,
  * 16 kHz mono, as Kiosk Satellite sends it. `base` is the Content-Base the
- * track's control URL is relative to; the track must be on the same server.
+ * track's control URL is relative to; both must be on the same server
+ * (scheme, host and port) as `requestUrl`, the URL that was described.
  */
-export function parseAudioTrack(sdp: string, base: string): AudioTrack {
+export function parseAudioTrack(sdp: string, base: string, requestUrl: string): AudioTrack {
+  const request = new URL(requestUrl);
+  const sameServer = (url: URL) => url.protocol === request.protocol && url.host === request.host;
+  let baseUrl: URL;
+  try {
+    baseUrl = new URL(base);
+  } catch {
+    throw new AudioTrackError("bad_response", "The stream's Content-Base is not a URL.");
+  }
+  if (!sameServer(baseUrl)) {
+    throw new AudioTrackError(
+      "bad_response",
+      "The stream's Content-Base points at another server.",
+    );
+  }
   const sections: string[][] = [[]];
   for (const line of sdp.split(/\r?\n/)) {
     if (line.startsWith("m=")) sections.push([]);
@@ -308,9 +325,8 @@ export function parseAudioTrack(sdp: string, base: string): AudioTrack {
   }
   const control = audio.find((l) => l.startsWith("a=control:"))?.slice("a=control:".length);
   if (!control) throw new AudioTrackError("bad_response", "The audio track has no control URL.");
-  const baseUrl = new URL(base);
   const controlUrl = new URL(control.trim(), baseUrl);
-  if (controlUrl.protocol !== baseUrl.protocol || controlUrl.host !== baseUrl.host) {
+  if (!sameServer(controlUrl)) {
     throw new AudioTrackError("bad_response", "The audio track points at another server.");
   }
   return {
@@ -418,6 +434,8 @@ export class AacDepacketizer {
     if (count === 1 && (first > available || this.pending)) {
       return this.fragment(rtp, first, p.subarray(dataStart));
     }
+    // Whole AUs: a fragment still waiting for its rest will never get it.
+    this.drop();
     if (sizes.reduce((a, b) => a + b, 0) > available) return this.fail();
     const out: AccessUnit[] = [];
     let at = dataStart;

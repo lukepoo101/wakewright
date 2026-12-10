@@ -6,6 +6,7 @@ import {
   getSecret,
   insertDevice,
   insertSecret,
+  forgetRtspCredentials,
   removeDevice,
   setDeviceRtsp,
   updateDevice,
@@ -94,6 +95,15 @@ export class Devices {
     const sealed = device.secret_id ? getSecret(this.db, device.secret_id) : null;
     if (!device.secret_id || !sealed) throw new Error(`Device ${device.id} has no password`);
     return this.box.open(sealed, secretContext(device.secret_id, "device_password"));
+  }
+
+  /**
+   * After the device's host changed: turns the ring off and forgets its
+   * password and pinned certificate, which belonged to the old host.
+   */
+  forgetRtspCredentials(device: DeviceRow): void {
+    forgetRtspCredentials(this.db, device.id, new Date().toISOString());
+    deleteUnusedSecrets(this.db);
   }
 
   /** The camera stream's password; throws SecretUnreadable if the key changed. */

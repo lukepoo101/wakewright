@@ -9,7 +9,8 @@ import tls from "node:tls";
 //   and trackID=1 (audio, when audio is on).
 // - Digest MD5 in realm "Kiosk Satellite" with one nonce per connection;
 //   any request that carries `qop` is refused, as are other realms,
-//   algorithms and URIs. Every method except OPTIONS needs it.
+//   algorithms and URIs. Every method except OPTIONS needs it, unless no
+//   username is set: then nothing is asked for, as on a real tablet.
 // - DESCRIBE answers H.264 video plus MPEG4-GENERIC/16000/1 audio
 //   (config=1408, AAC-hbr) and a Content-Base of rtsps://host:port/camera/.
 // - SETUP needs RTP/AVP/TCP interleaving after a DESCRIBE; PLAY,
@@ -32,7 +33,8 @@ const MAX_FRAGMENT = 1196;
 export interface FakeRtspOptions {
   /** The server certificate and key (see tls.ts). */
   tls: { cert: string; key: string };
-  username: string;
+  /** null: no streaming username set, so every request is allowed, as on a real tablet. */
+  username: string | null;
   password: string;
   /** Audio on the camera stream. Default true. */
   audio?: boolean;
@@ -168,6 +170,7 @@ export function createFakeRtsp(options: FakeRtspOptions): FakeRtsp {
   }
 
   function authorized(header: string | undefined, method: string, uri: string, nonce: string) {
+    if (options.username === null) return true;
     if (!header?.startsWith("Digest ")) return false;
     const fields = new Map<string, string>();
     for (const m of header.slice(7).matchAll(/([a-zA-Z]+)="([^"]*)"|([a-zA-Z]+)=([^, ]+)/g)) {

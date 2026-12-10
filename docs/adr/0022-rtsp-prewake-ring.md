@@ -35,7 +35,9 @@ stream has properties to design around:
 - **Encrypted and authenticated only.** Wakewright connects over TLS 1.2 or
   1.3 (`rtsps://`) and never over plain RTSP. It needs a username and
   password and answers only a Digest MD5 challenge without `qop`. It
-  refuses a server that offers only Basic.
+  refuses a server that offers only Basic, and one that asks for no
+  credentials at all (a tablet with no streaming username answers
+  DESCRIBE without a challenge).
 - **The certificate is checked before any byte of RTSP is sent.**
   - With a pinned SHA-256 of the leaf certificate, it must match exactly.
     Kiosk Satellite makes its own self-signed certificate, so this is the
@@ -48,8 +50,11 @@ stream has properties to design around:
     and pin it.
 - **No free URL.** The host always comes from the device's address and the
   path is always `/camera`. Only the port is stored, so the setting cannot
-  point the parent at another server. A stored password is used for a test
-  only at the address it was saved with.
+  point the parent at another server. A stored password is used only at
+  the host and port it was saved for. A test needs the same address and
+  port. A change of host or RTSP port needs the password entered again to
+  keep the ring on. A new host with the ring left off forgets the password
+  and the pinned certificate.
 - **The password is a secret like the device password**
   ([ADR 0012](0012-device-password-encryption.md)): kind `rtsp_password`,
   AES-256-GCM, bound to its row. It is never returned by any API or logged,

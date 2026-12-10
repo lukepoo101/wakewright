@@ -24,6 +24,7 @@ const KS_SDP =
   "sizeLength=13;indexLength=3;indexDeltaLength=3;constantDuration=1024\r\n" +
   "a=control:trackID=1\r\n";
 const BASE = "rtsps://10.0.0.5:8554/camera/";
+const URL = "rtsps://10.0.0.5:8554/camera";
 
 const text = (s: string) => new TextEncoder().encode(s);
 
@@ -97,6 +98,10 @@ describe("Digest authentication", () => {
     expect(parseDigestChallenge(['Basic realm="x"'])).toBeNull();
     expect(parseDigestChallenge(['Digest realm="r", nonce="n", algorithm=SHA-256'])).toBeNull();
     expect(parseDigestChallenge(['Digest realm="r"'])).toBeNull();
+    // Values that would break out of the quoted Authorization fields.
+    expect(parseDigestChallenge(['Digest realm="r", nonce=a\\b'])).toBeNull();
+    expect(parseDigestChallenge(['Digest realm="r\r\nX: y", nonce="n"'])).toBeNull();
+    expect(parseDigestChallenge(['Digest realm="r", nonce=a"b'])).toBeNull();
     // A server that offers qop still gets an answer without it.
     expect(parseDigestChallenge(['Digest realm="r", nonce="n", qop="auth"'])).toEqual({
       realm: "r",
@@ -164,7 +169,7 @@ describe("the reader", () => {
 
 describe("the SDP audio track", () => {
   test("reads Kiosk Satellite's AAC-LC 16 kHz mono track", () => {
-    const track = parseAudioTrack(KS_SDP, BASE);
+    const track = parseAudioTrack(KS_SDP, BASE, URL);
     expect(track).toMatchObject({
       payloadType: 97,
       controlUrl: "rtsps://10.0.0.5:8554/camera/trackID=1",
@@ -182,7 +187,7 @@ describe("the SDP audio track", () => {
 
   test("says clearly when there is no audio, or audio it cannot use", () => {
     const videoOnly = KS_SDP.slice(0, KS_SDP.indexOf("m=audio"));
-    expect(() => parseAudioTrack(videoOnly, BASE)).toThrow(
+    expect(() => parseAudioTrack(videoOnly, BASE, URL)).toThrow(
       expect.objectContaining({ code: "no_audio" }),
     );
     for (const sdp of [
@@ -196,7 +201,7 @@ describe("the SDP audio track", () => {
     ]) {
       const error = (() => {
         try {
-          parseAudioTrack(sdp, BASE);
+          parseAudioTrack(sdp, BASE, URL);
         } catch (e) {
           return e;
         }
@@ -211,9 +216,22 @@ describe("the SDP audio track", () => {
       "a=control:trackID=1",
       "a=control:rtsps://evil.example:8554/camera/trackID=1",
     );
-    expect(() => parseAudioTrack(elsewhere, BASE)).toThrow(/another server/);
+    expect(() => parseAudioTrack(elsewhere, BASE, URL)).toThrow(/another server/);
     const plain = KS_SDP.replace("a=control:trackID=1", "a=control:rtsp://10.0.0.5:8554/x");
-    expect(() => parseAudioTrack(plain, BASE)).toThrow(/another server/);
+    expect(() => parseAudioTrack(plain, BASE, URL)).toThrow(/another server/);
+  });
+
+  test("refuses a Content-Base on another server, port or scheme", () => {
+    for (const base of [
+      "rtsps://evil.example:8554/camera/",
+      "rtsps://10.0.0.5:9999/camera/",
+      "rtsp://10.0.0.5:8554/camera/",
+      "not a url",
+    ]) {
+      expect(() => parseAudioTrack(KS_SDP, base, URL)).toThrow(
+        expect.objectContaining({ code: "bad_response" }),
+      );
+    }
   });
 });
 
@@ -267,6 +285,16 @@ describe("RTP and RFC 3640", () => {
     );
     expect(after).toEqual([]);
     expect(lossy.dropped).toBeGreaterThan(0);
+
+    // A packet of whole AUs drops a fragment still waiting for its rest.
+    const stale = new AacDepacketizer();
+    stale.push(parsed({ timestamp: 9, payload: aacPayload([pieces[0]], au.length) }));
+    const whole = stale.push(
+      parsed({ timestamp: 10, payload: aacPayload([text("a"), text("b")]) }),
+    );
+    expect(whole).toHaveLength(2);
+    expect(stale.dropped).toBe(1);
+    expect((stale as unknown as { pending: unknown }).pending).toBeNull();
   });
 
   test("reads the RTCP sender report's clock mapping", () => {

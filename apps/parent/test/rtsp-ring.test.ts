@@ -80,6 +80,18 @@ describe("the pre-wake ring", () => {
     expect(ring.runCount).toBe(4);
   });
 
+  test("capture jitter between units does not hide the moment from a snapshot", () => {
+    const ring = new RtspRing(10);
+    // Each step is 1,024 + 256 samples (+16 ms): within tolerance, so one
+    // run, but with a 16 ms hole between consecutive units.
+    for (let i = 0; i < 50; i++) ring.push(unit(i), i * 1280, T0 + i * 80);
+    expect(ring.runCount).toBe(1);
+    const inHole = T0 + 10 * 80 + 70; // after unit 10 ends, before unit 11 starts
+    const snap = ring.snapshotContiguous(inHole, 500, 500);
+    expect(snap?.units.map(idOf)).toContain(10);
+    expect(snap?.units.map(idOf)).toContain(11);
+  });
+
   test("the 32-bit RTP timestamp wrap is not a gap", () => {
     const ring = new RtspRing(10);
     feed(ring, 0, 200, 0xffffffff - 100 * 1024, T0);

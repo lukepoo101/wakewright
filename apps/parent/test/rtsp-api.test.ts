@@ -169,6 +169,78 @@ describe("pre-wake ring settings", () => {
   });
 });
 
+describe("a new address or port", () => {
+  const kinds = (s: Awaited<ReturnType<typeof setUp>>) =>
+    s.t.db
+      .query<{ kind: string }, []>("SELECT kind FROM secrets ORDER BY kind")
+      .all()
+      .map((r) => r.kind);
+
+  test("a new host needs the RTSP password again to stay on", async () => {
+    const s = await setUp();
+    const { body } = await s.add();
+    const res = await s.patch(body.id, {
+      baseUrl: "http://localhost:2324",
+      rtsp: s.rtsp({ password: undefined }),
+    });
+    expect(res.status).toBe(422);
+    expect((await res.json()).error).toBe("rtsp_password_required");
+    const row = getDevice(s.t.db, body.id);
+    expect(row?.config_json).toContain("127.0.0.1"); // nothing was saved
+  });
+
+  test("a new host with the ring left out turns it off and forgets its password and pin", async () => {
+    const s = await setUp();
+    const { body } = await s.add();
+    await until(() => s.camera.playing === 1);
+    const res = await s.patch(body.id, { baseUrl: "http://localhost:2324" });
+    expect(res.status).toBe(200);
+    const after = await res.json();
+    expect(after.rtsp).toMatchObject({
+      enabled: false,
+      passwordSet: false,
+      tlsFingerprintSha256: null,
+      username: RTSP_USER,
+    });
+    expect(after.rtspStatus.state).toBe("off");
+    expect(kinds(s)).toEqual(["device_password"]);
+    await until(() => s.camera.clients === 0);
+  });
+
+  test("a new host with the ring turned off also forgets them", async () => {
+    const s = await setUp();
+    const { body } = await s.add();
+    await s.patch(body.id, {
+      baseUrl: "http://localhost:2324",
+      rtsp: s.rtsp({ enabled: false, password: undefined }),
+    });
+    expect(getDevice(s.t.db, body.id)).toMatchObject({
+      rtsp_enabled: 0,
+      rtsp_secret_id: null,
+      rtsp_tls_sha256: null,
+    });
+    expect(kinds(s)).toEqual(["device_password"]);
+  });
+
+  test("a new host with a fresh password stays on", async () => {
+    const s = await setUp();
+    const { body } = await s.add();
+    const res = await s.patch(body.id, { baseUrl: "http://localhost:2324", rtsp: s.rtsp() });
+    expect(res.status).toBe(200);
+    expect((await res.json()).rtsp).toMatchObject({ enabled: true, passwordSet: true });
+  });
+
+  test("a new RTSP port needs the password again", async () => {
+    const s = await setUp();
+    const { body } = await s.add();
+    const res = await s.patch(body.id, { rtsp: s.rtsp({ port: s.port + 1, password: undefined }) });
+    expect(res.status).toBe(422);
+    expect(getDevice(s.t.db, body.id)?.rtsp_port).toBe(s.port);
+    // The same host and port keep the stored password.
+    expect((await s.patch(body.id, { rtsp: s.rtsp({ password: undefined }) })).status).toBe(200);
+  });
+});
+
 describe("the ring's lifecycle", () => {
   test("connects, buffers audio and reports it", async () => {
     const s = await setUp();
@@ -360,6 +432,18 @@ describe("testing RTSPS settings", () => {
     expect(moved.status).toBe(422);
     expect((await moved.json()).error).toBe("rtsp_password_required");
     expect((await test_(s, { deviceId: "nope" })).status).toBe(404);
+  });
+
+  test("never sends a stored password to another port", async () => {
+    const s = await setUp();
+    const { body } = await s.add();
+    const elsewhere = await test_(s, {
+      deviceId: body.id,
+      port: s.port + 1,
+      tlsFingerprintSha256: s.cert.fingerprintSha256,
+    });
+    expect(elsewhere.status).toBe(422);
+    expect((await elsewhere.json()).error).toBe("rtsp_password_required");
   });
 });
 

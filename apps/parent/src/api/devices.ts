@@ -415,7 +415,12 @@ export function deviceRoutes(deps: DeviceRoutesDeps, guard: MiddlewareHandler<Ap
         );
       }
       const ring: RtspSettingsInput | null | undefined = input.rtsp;
-      if (ring?.enabled && ring.password === undefined && !device.rtsp_secret_id) {
+      // A stored RTSP password goes only to the host and port it was saved
+      // for: a new host or port needs it entered again.
+      const hostChanged = hostOf({ config_json: JSON.stringify({ baseUrl }) }) !== hostOf(device);
+      const portChanged = ring?.port !== undefined && ring.port !== device.rtsp_port;
+      const storedUsable = device.rtsp_secret_id !== null && !hostChanged && !portChanged;
+      if (ring?.enabled && ring.password === undefined && !storedUsable) {
         return c.json(rtspPasswordMissing, 422);
       }
       if (input.password !== undefined || baseUrl !== baseUrlOf(device)) {
@@ -425,6 +430,7 @@ export function deviceRoutes(deps: DeviceRoutesDeps, guard: MiddlewareHandler<Ap
       }
       await devices.update(device, { name, config: { baseUrl }, password: input.password });
       if (ring !== undefined) await devices.setRtsp(device, ring);
+      if (hostChanged && !ring?.enabled) devices.forgetRtspCredentials(device);
       collector.wake(device.id);
       rtsp.sync(device.id);
       return c.json(toDevice(getDevice(db, device.id) as DeviceWithCounts), 200);
@@ -466,8 +472,13 @@ export function deviceRoutes(deps: DeviceRoutesDeps, guard: MiddlewareHandler<Ap
       if (password === undefined) {
         const device = input.deviceId ? getDevice(db, input.deviceId) : null;
         if (!device) return c.json(notFound, 404);
-        // A stored password goes only to the address it was saved for.
-        if (!device.rtsp_secret_id || baseUrlOf(device) !== input.baseUrl) {
+        // A stored password goes only to the address and port it was saved for.
+        if (
+          !device.rtsp_secret_id ||
+          baseUrlOf(device) !== input.baseUrl ||
+          device.rtsp_port === null ||
+          device.rtsp_port !== input.port
+        ) {
           return c.json(
             {
               error: "rtsp_password_required",

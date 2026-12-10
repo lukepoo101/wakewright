@@ -179,14 +179,21 @@ export class RtspRing {
    * Null when no buffered run contains the moment.
    */
   snapshotContiguous(aroundWallMs: number, preRollMs: number, postRollMs = 0): RingSnapshot | null {
-    let target: number | null = null;
+    // The run whose span [first unit's start, last unit's end) contains the
+    // moment. Units within a run may sit a few samples apart (capture
+    // jitter), so the span is matched rather than single units.
+    const spans = new Map<number, { start: number; end: number }>();
     for (let n = 0; n < this.count; n++) {
       const i = this.index(n);
+      const runId = this.runOf[i] ?? 0;
       const start = this.wallOf(i);
-      if (start <= aroundWallMs && aroundWallMs < start + FRAME_MS) {
-        target = this.runOf[i] ?? null;
-        break;
-      }
+      const span = spans.get(runId);
+      if (span) span.end = Math.max(span.end, start + FRAME_MS);
+      else spans.set(runId, { start, end: start + FRAME_MS });
+    }
+    let target: number | null = null;
+    for (const [runId, span] of spans) {
+      if (span.start <= aroundWallMs && aroundWallMs < span.end) target = runId;
     }
     if (target === null) return null;
     const from = aroundWallMs - preRollMs;

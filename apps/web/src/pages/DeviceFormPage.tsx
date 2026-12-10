@@ -77,7 +77,11 @@ function DeviceForm({ device }: { device?: Device }) {
   const [pin, setPin] = useState(stored?.tlsFingerprintSha256 ?? "");
   const [rtspResult, setRtspResult] = useState<RtspTestResult | null>(null);
   // A stored password goes only to the address it was saved for.
-  const canUseStored = Boolean(stored?.passwordSet) && address === device?.baseUrl;
+  // A stored password goes only to the address and port it was saved for.
+  const canUseStored =
+    Boolean(stored?.passwordSet) &&
+    address === device?.baseUrl &&
+    Number(rtspPort) === stored?.port;
   const rtspChanged = () => setRtspResult(null);
 
   const rtspTest = useMutation({
@@ -163,7 +167,7 @@ function DeviceForm({ device }: { device?: Device }) {
     port: rtspOn && !wholeIn(rtspPort, 1, 65535) ? "Enter a port from 1 to 65535." : undefined,
     username: rtspOn && !rtspUser.trim() ? "Enter the streaming username." : undefined,
     password:
-      rtspOn && !rtspPassword && !stored?.passwordSet ? "Enter the streaming password." : undefined,
+      rtspOn && !rtspPassword && !canUseStored ? "Enter the streaming password." : undefined,
     preRoll:
       rtspOn && !wholeIn(preRoll, 10, 60)
         ? "Enter a whole number of seconds from 10 to 60."
@@ -304,9 +308,11 @@ function DeviceForm({ device }: { device?: Device }) {
                     rtspChanged();
                   }}
                   hint={
-                    stored?.passwordSet
+                    canUseStored
                       ? "Leave empty to keep the stored password."
-                      : "Set with the username for the camera stream in Kiosk Satellite. Stored encrypted."
+                      : stored?.passwordSet
+                        ? "Enter it again: the stored password is used only at the address and port it was saved for."
+                        : "Set with the username for the camera stream in Kiosk Satellite. Stored encrypted."
                   }
                   error={touched ? rtspMissing.password : undefined}
                   autoComplete="new-password"
@@ -381,7 +387,7 @@ function DeviceForm({ device }: { device?: Device }) {
             {saveError && (
               <Alert tone="error" title={rtspAdviceFor(saveError.code).title}>
                 {detailFor(saveError.code, saveError.message) && <p>{saveError.message}</p>}
-                <p>{adviceFor(saveError.code).fix}</p>
+                <p>{rtspAdviceFor(saveError.code).fix}</p>
                 {offline && (
                   <div>
                     <Button

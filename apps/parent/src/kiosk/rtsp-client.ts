@@ -357,9 +357,17 @@ export class RtspSession {
       { Accept: "application/sdp" },
       this.options.describeTimeoutMs ?? DEFAULTS.describeTimeoutMs,
     );
+    // A server that answers without a challenge has no credentials set:
+    // Wakewright connects only to an authenticated stream.
+    if (!this.challenge) {
+      throw new RtspError(
+        "auth_unsupported",
+        "The device did not ask for Digest authentication; set a streaming username and password in Kiosk Satellite.",
+      );
+    }
     const base = header(response, "content-base") ?? `${this.url}/`;
     try {
-      this.track = parseAudioTrack(response.body, base);
+      this.track = parseAudioTrack(response.body, base, this.url);
     } catch (error) {
       if (error instanceof AudioTrackError) throw new RtspError(error.code, error.message);
       throw new RtspError("bad_response", "The device's stream description is not valid.");

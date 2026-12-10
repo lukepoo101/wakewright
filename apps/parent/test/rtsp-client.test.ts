@@ -207,6 +207,27 @@ describe("authentication", () => {
     ]);
   });
 
+  test("a stream that asks for no credentials is refused", async () => {
+    const cert = await makeCertificate();
+    const open = createFakeRtsp({ tls: cert, username: null, password: "" });
+    const port = await open.listen();
+    cleanup.push(() => open.close());
+    const error = await failure(
+      probeRtsp({
+        host: "127.0.0.1",
+        port,
+        username: USER,
+        password: PASSWORD,
+        tlsFingerprintSha256: cert.fingerprintSha256,
+      }),
+    );
+    expect(error.code).toBe("auth_unsupported");
+    expect(open.requests.map((r) => [r.method, r.status, r.authorization])).toEqual([
+      ["DESCRIBE", 200, null],
+    ]);
+    expect(open.requests.some((r) => r.method === "SETUP")).toBe(false);
+  });
+
   test("a server offering only Basic gets no credentials", async () => {
     const cert = await makeCertificate();
     const seen: string[] = [];

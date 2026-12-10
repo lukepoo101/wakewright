@@ -144,6 +144,15 @@ export function setDeviceRtsp(db: Database, id: string, rtsp: RtspColumns | null
   );
 }
 
+/** Turns the ring off and drops its password and pin; keeps port, username and pre-roll. */
+export function forgetRtspCredentials(db: Database, id: string, at: string): void {
+  db.query(
+    `UPDATE devices SET rtsp_enabled = 0, rtsp_secret_id = NULL, rtsp_tls_sha256 = NULL,
+       updated_at = ?2
+     WHERE id = ?1`,
+  ).run(id, at);
+}
+
 /** Devices with the pre-wake ring turned on. */
 export function rtspDevices(db: Database): DeviceRow[] {
   return db
