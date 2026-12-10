@@ -130,10 +130,10 @@ that keeps failing on its own while others work is given up on with a
 
 ## The cloud speech-to-text types
 
-| Type                                                  | Settings                                                           | Notes                                                                                                                                 |
-| ----------------------------------------------------- | ------------------------------------------------------------------ | ------------------------------------------------------------------------------------------------------------------------------------- |
-| OpenAI-compatible transcription (`openai-compatible`) | API base URL, API key (optional), model, language, prompt, timeout | `POST {base}/audio/transcriptions`; works with OpenAI, Groq, a LiteLLM proxy and self-hosted Whisper servers                          |
-| ElevenLabs Scribe (`elevenlabs`)                      | API key, model (default `scribe_v3`), language, timeout            | `POST https://api.elevenlabs.io/v1/speech-to-text` with `xi-api-key`; audio events are not tagged, and any that come back never match |
+| Type                                                  | Settings                                                                                       | Notes                                                                                                                                 |
+| ----------------------------------------------------- | ---------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------- |
+| OpenAI-compatible transcription (`openai-compatible`) | API base URL, API key (optional), model, language, prompt, timeout, speech level normalisation | `POST {base}/audio/transcriptions`; works with OpenAI, Groq, a LiteLLM proxy and self-hosted Whisper servers                          |
+| ElevenLabs Scribe (`elevenlabs`)                      | API key, model (default `scribe_v3`), language, timeout, speech level normalisation            | `POST https://api.elevenlabs.io/v1/speech-to-text` with `xi-api-key`; audio events are not tagged, and any that come back never match |
 
 Neither offers keyword or keyterm biasing: steering a model towards the wake
 word makes it hear the wake word in clips without it, which is what a judge
@@ -143,6 +143,31 @@ hints; use it with care for the same reason.
 All speech-to-text types decide the same way: yes when the transcript,
 lowercased with punctuation removed, contains the wake word as whole words
 (`judges/speech.py`).
+
+### Speech level normalisation
+
+Every speech-to-text type, Parakeet included, can raise quiet speech before
+transcribing it (`judges/gain.py`). It is off unless **Normalise speech
+level** is turned on for the judge, so a judge's verdicts do not change
+until its owner asks.
+
+- The level is the RMS of the loudest fifth of the clip's 20 ms frames,
+  so the pauses around the wake word do not count. A clip gets no gain when
+  that level is below -55 dBFS or less than 6 dB above the quietest fifth
+  of its frames: raising silence or steady noise makes a model hear words
+  that are not there.
+- The gain brings that level to the **target speech level** (default
+  -20 dBFS). It is never negative, at most the **maximum gain** (default
+  18 dB), and never takes the peak above -1 dBFS, so it adds no clipping.
+- Only the copy sent for transcription changes. The stored clip and every
+  other judge get the clip as it was recorded.
+- A result from a judge with it on says so in its detail, such as
+  `gain normalised: +12.40 dB` (or `+0.00 dB` when the clip got none).
+
+The three settings affect verdicts, so a judge judges its clips again once
+they are saved. A judge created before this option existed does too the
+next time any of its settings is saved, with the same verdicts while
+normalisation stays off.
 
 ## The listening type
 
@@ -259,8 +284,10 @@ implements `judge` with its own request.
 ### A speech-to-text provider in one file
 
 A speech-to-text type implements only `transcribe` on top of
-`SpeechToTextJudge`, which turns the transcript into the verdict.
-`judges/http.py` uploads the clip and maps every HTTP failure to the right
+`SpeechToTextJudge`, which turns the transcript into the verdict and
+applies [speech level normalisation](#speech-level-normalisation) when it
+is on. A type that declares its own settings adds `*gain.SETTINGS` to them
+(left out of the example below). `judges/http.py` uploads the clip and maps every HTTP failure to the right
 outcome. This is the ElevenLabs type, shortened (`judges/elevenlabs.py`):
 
 ```python

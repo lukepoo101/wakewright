@@ -5,7 +5,9 @@ base class turns the transcript into the verdict, the same way for every
 backend: yes when the transcript, lowercased with punctuation removed,
 contains the wake word as whole words. So a local model and a cloud API
 are compared on the same terms, and a new provider is a client call and a
-settings schema (docs/judges.md).
+settings schema (docs/judges.md). Every speech-to-text type also offers
+opt-in speech level normalisation of the audio it transcribes (gain.py):
+a type that declares its own settings adds `gain.SETTINGS` to them.
 """
 
 from __future__ import annotations
@@ -14,10 +16,20 @@ import re
 from abc import abstractmethod
 
 from wakewright_worker.audio import Clip
-from wakewright_worker.judges import JudgeResult, JudgeType, Kind, Settings, normalise_wake_word
+from wakewright_worker.judges import (
+    JudgeResult,
+    JudgeType,
+    Kind,
+    Setting,
+    Settings,
+    normalise_wake_word,
+)
+from wakewright_worker.judges.gain import SETTINGS as GAIN_SETTINGS
+from wakewright_worker.judges.gain import for_transcription
 
-# Changing `words` or `contains` can change verdicts: bump the version of
-# every speech-to-text type with it (test_judges.py lists them).
+# Changing `words`, `contains` or gain.py's measurement and limits can
+# change verdicts: bump the version of every speech-to-text type with it
+# (test_judges.py lists them).
 
 
 def words(text: str) -> list[str]:
@@ -44,6 +56,7 @@ class SpeechToTextJudge(JudgeType):
 
     kind: Kind = "speech_to_text"
     wake_words: frozenset[str] | None = None
+    settings: tuple[Setting, ...] = GAIN_SETTINGS
 
     @abstractmethod
     def transcribe(self, clip: Clip, settings: Settings) -> str:
@@ -51,4 +64,5 @@ class SpeechToTextJudge(JudgeType):
         backend cannot answer now."""
 
     def judge(self, clip: Clip, settings: Settings) -> JudgeResult:
-        return verdict_from_transcript(self.transcribe(clip, settings), clip.wake_word)
+        heard, gain = for_transcription(clip, settings)
+        return gain.stamp(verdict_from_transcript(self.transcribe(heard, settings), clip.wake_word))

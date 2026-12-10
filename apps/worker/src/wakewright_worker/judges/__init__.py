@@ -58,6 +58,10 @@ class JudgeResult:
     threshold: float | None = None
     transcript: str | None = None
     detail: str | None = None
+    # Speech to text only: whether the transcribed copy's level was
+    # normalised, and by how much (judges/gain.py; also in `detail`).
+    gain_normalized: bool = False
+    gain_applied_db: float = 0.0
 
 
 class TemporaryFailure(Exception):
