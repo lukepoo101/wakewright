@@ -7,7 +7,7 @@ import { ClippedChip, clippingText, KindChip, ScoreBar } from "../components/Cli
 import { Icon } from "../components/Icon.tsx";
 import { JudgesCard } from "../components/JudgesCard.tsx";
 import { Alert, buttonClass, Card, Loading, PageHeader, useTitle } from "../components/ui.tsx";
-import { audioUrl, type Clip, type ClipSearch, kindLabel, useClip } from "../clips.ts";
+import { audioUrl, type Clip, type ClipSearch, kindLabel, originLabel, useClip } from "../clips.ts";
 import { NOTE_LABELS } from "../collect.ts";
 import { longDateTime, shortDateTime } from "../format.ts";
 import { usePlayer } from "../player.tsx";
@@ -104,10 +104,21 @@ export function ClipPage({ clipId, search }: { clipId: string; search: ClipSearc
         </div>
       </Card>
 
+      {c.kind === "pre_wake_miss" && (
+        <Card>
+          <h2 className={styles.sectionTitle}>How it was found</h2>
+          <Derivation clip={c} />
+        </Card>
+      )}
+
       <JudgesCard clip={c} judges={clip.data.judges} />
 
       <Card>
-        <h2 className={styles.sectionTitle}>What the device reported</h2>
+        <h2 className={styles.sectionTitle}>
+          {c.kind === "pre_wake_miss"
+            ? "The fired clip it came before"
+            : "What the device reported"}
+        </h2>
         <Details clip={c} />
       </Card>
     </>
@@ -184,6 +195,67 @@ function ClippingDetail({ clip }: { clip: Clip }) {
           : `Isolated peaks that touch full scale are not audible clipping. Wakewright flags a clip when ${CLIPPED_RUN} or more samples in a row are at full scale.`}
       </span>
     </>
+  );
+}
+
+// A pre-wake miss: carved by the slicer from the pre-wake ring (ADR 0022),
+// with what it heard. The slicer listens with Parakeet, so its own finding
+// is not a vote; another kind of judge should confirm it.
+function Derivation({ clip: c }: { clip: Clip }) {
+  const d = c.derivation;
+  return (
+    <dl className={styles.details}>
+      <dt>Found before</dt>
+      <dd>
+        {c.parentClipId ? (
+          <Link to="/clips/$clipId" params={{ clipId: c.parentClipId }}>
+            The wake word that fired
+          </Link>
+        ) : (
+          "A fired clip that has since been deleted"
+        )}
+        {d && (
+          <span className={styles.hint}>
+            The word ends {(-d.wordEndMs / 1000).toFixed(2)} s before the device woke.
+          </span>
+        )}
+      </dd>
+      <dt>Audio</dt>
+      <dd>
+        {originLabel(c.audioOrigin)}
+        <span className={styles.hint}>
+          Cut from the camera stream's audio, which Wakewright held in memory. It is the same
+          microphone the wake word engine hears, but compressed at 32 kbit/s, so wake word models
+          score it a little lower than the device's own clips.
+        </span>
+      </dd>
+      {d && (
+        <>
+          <dt>Heard</dt>
+          <dd>
+            “{d.heard}” · {d.match === "exact" ? "exact match" : "near spelling (fuzzy)"}
+            <span className={styles.hint}>
+              Found by Parakeet — verify with an independent judge. The slicer used Parakeet to find
+              the word, so a speech to text judge agreeing with it is not independent evidence; a
+              wake word model or a listening judge is.
+            </span>
+          </dd>
+          <dt>Alignment</dt>
+          <dd>
+            Correlation {d.alignmentCorr.toFixed(3)} · peak ratio{" "}
+            {d.alignmentPeakRatio >= 1000 ? "≥ 1000" : d.alignmentPeakRatio.toFixed(1)}
+            <span className={styles.hint}>
+              How closely the device's own clip matched the stream, which places this slice in time.
+              Wakewright keeps slices only when the match is at least 0.80.
+            </span>
+          </dd>
+          <dt>Slicer</dt>
+          <dd>
+            <code className={styles.phonemes}>{d.slicerVersion}</code>
+          </dd>
+        </>
+      )}
+    </dl>
   );
 }
 

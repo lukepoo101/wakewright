@@ -8,13 +8,14 @@ no faster on a desktop CPU. The clip is transcribed as it is; adding
 silence around it made Parakeet drop or invent words.
 
 The verdict comes from the transcript as for every speech-to-text type
-(speech.py).
+(speech.py). The pre-wake slicer (prewake.py) borrows the same loaded model,
+with timestamps, so a worker holds one copy.
 """
 
 from __future__ import annotations
 
 import onnx_asr
-from onnx_asr.adapters import TextResultsAsrAdapter
+from onnx_asr.adapters import TextResultsAsrAdapter, TimestampedResultsAsrAdapter
 
 from wakewright_worker.audio import SAMPLE_RATE, Clip
 from wakewright_worker.judges import Settings
@@ -67,6 +68,17 @@ class ParakeetJudge(SpeechToTextJudge):
     def __init__(self, cache: ModelCache) -> None:
         self._cache = cache
         self._model: TextResultsAsrAdapter | None = None
+        self._timestamped: TimestampedResultsAsrAdapter | None = None
+
+    @property
+    def cache(self) -> ModelCache:
+        return self._cache
+
+    def timestamped(self) -> TimestampedResultsAsrAdapter | None:
+        """The loaded model with word timestamps, once prepared (for prewake.py)."""
+        if self._timestamped is None and self._model is not None:
+            self._timestamped = self._model.with_timestamps()
+        return self._timestamped
 
     def model_files(self) -> list[ModelFile]:
         return list(FILES)

@@ -37,6 +37,7 @@ jobs:
     outputs:
       bun: ${{ steps.paths.outputs.bun }}
       worker: ${{ steps.paths.outputs.worker }}
+      wasm: ${{ steps.paths.outputs.wasm }}
     steps:
       - name: Decide which jobs to run
         id: paths
@@ -47,7 +48,7 @@ jobs:
           REPO: ${{ github.repository }}
         run: |
           if [ "$EVENT" != pull_request ]; then
-            printf 'bun=true\nworker=true\n' >> "$GITHUB_OUTPUT"
+            printf 'bun=true\nworker=true\nwasm=true\n' >> "$GITHUB_OUTPUT"
             exit 0
           fi
           files=$(gh api --paginate "repos/$REPO/pulls/$PR/files" --jq '.[].filename')
@@ -57,13 +58,17 @@ jobs:
           worker_only='^(apps/worker/|deploy/docker/worker\.Dockerfile|\.github/workflows/worker-models\.yml$)'
           # Files the worker's jobs depend on.
           worker_paths='^(apps/worker/|deploy/docker/worker\.Dockerfile|docs/api/worker-v1\.openapi\.json$|devtools/worker-integration\.ts$|mise\.toml$|\.github/workflows/(ci|publish)\.yml$)'
+          # The AAC decoder's source and its checked-in build.
+          wasm_paths='^(apps/parent/aac-wasm/|apps/parent/src/kiosk/aac\.wasm$|\.github/workflows/ci\.yml$)'
           bun=false
           worker=false
+          wasm=false
           # GitHub lists at most 3000 files; past that, run everything.
-          if [ "$(wc -l <<< "$files")" -ge 3000 ]; then bun=true; worker=true; fi
+          if [ "$(wc -l <<< "$files")" -ge 3000 ]; then bun=true; worker=true; wasm=true; fi
           if grep -qvE "$worker_only" <<< "$files"; then bun=true; fi
           if grep -qE "$worker_paths" <<< "$files"; then worker=true; fi
-          printf 'bun=%s\nworker=%s\n' "$bun" "$worker" | tee -a "$GITHUB_OUTPUT"
+          if grep -qE "$wasm_paths" <<< "$files"; then wasm=true; fi
+          printf 'bun=%s\nworker=%s\nwasm=%s\n' "$bun" "$worker" "$wasm" | tee -a "$GITHUB_OUTPUT"
 
   # Checks over the whole repository, on every change: tool versions,
   # workflows, Dockerfiles and the Renovate config. Needs no dependencies.
@@ -144,6 +149,27 @@ jobs:
       # reached: not a pass, re-run the job.
       - name: Run checks
         run: mise run check:bun
+
+  # The pre-wake ring's AAC decoder (apps/parent/aac-wasm): rebuilds the
+  # WebAssembly module with the pinned Rust toolchain (rust-toolchain.toml;
+  # rustup is on the runner image) and fails unless it is byte for byte the
+  # checked-in apps/parent/src/kiosk/aac.wasm.
+  check-wasm:
+    name: Check / WASM
+    needs: changes
+    if: needs.changes.outputs.wasm == 'true'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    permissions:
+      contents: read
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Rebuild the decoder and compare it with the checked-in module
+        run: apps/parent/aac-wasm/build.sh --check
 
   # The worker (apps/worker): lock, ruff, pyright, pytest (no model is
   # downloaded: the real-model tests are in worker-models.yml), licences.
@@ -515,6 +541,7 @@ jobs:
         changes,
         check-repo,
         check,
+        check-wasm,
         check-worker,
         integration,
         image,

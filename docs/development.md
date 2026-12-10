@@ -72,7 +72,15 @@ Create more workers on the Workers page.
    `apps/worker` excluded in `bunfig.toml`).
 6. `scripts/check-licences.ts`: every installed package is under a
    permissive licence on the script's allow list (MIT, Apache-2.0, BSD, ISC
-   and similar); anything else needs a decision in the pull request.
+   and similar); anything else needs a decision in the pull request. It
+   also checks every crate in `apps/parent/aac-wasm/Cargo.lock` against its
+   table; the MPL-2.0 symphonia crates are allowed by name.
+
+The parent's AAC decoder is Rust compiled to WebAssembly and committed as
+`apps/parent/src/kiosk/aac.wasm`. After changing `apps/parent/aac-wasm`,
+run its `build.sh` (it needs rustup; the toolchain is pinned in
+`rust-toolchain.toml`) and commit the new module. `build.sh --check`
+rebuilds it and fails unless it matches the committed one byte for byte.
 
 `check:worker`, in `apps/worker`:
 
@@ -160,6 +168,7 @@ every push to `main`:
 | `Check / repo`                                | always           | `mise run check:repo`: versions, actionlint, zizmor, hadolint, Renovate                                                                                              |
 | `Check / Bun`                                 | Bun side changed | `bun install`, `mise run check:bun`                                                                                                                                  |
 | `Check / worker`                              | worker changed   | `uv sync --frozen` (uv cache), `mise run check:worker`                                                                                                               |
+| `Check / WASM`                                | decoder changed  | rebuilds the AAC decoder with `apps/parent/aac-wasm/build.sh --check` and fails if it differs from the committed `aac.wasm`                                          |
 | `Integration / parent + worker`               | either changed   | `mise run integration`: the parent from source and the worker loop with fake judges                                                                                  |
 | `Image / build + E2E (amd64, arm64)`          | always           | builds the parent image (not pushed), checks it holds no Python or native addons, runs it read-only, waits for its health check, then runs `mise run e2e` against it |
 | `Worker image / build + smoke (amd64, arm64)` | worker changed   | builds the worker image, checks it holds no model and its native libraries load, starts it against an absent parent and stops it with SIGTERM                        |

@@ -201,7 +201,7 @@ describe("worker API: access", () => {
       const res = await t.worker("/jobs/claim", { json });
       expect(res.status).toBe(426);
       const body = await res.json();
-      expect(body).toMatchObject({ error: "unsupported_protocol", supported: { min: 2, max: 3 } });
+      expect(body).toMatchObject({ error: "unsupported_protocol", supported: { min: 2, max: 4 } });
       expect(body.message).toContain("same release");
     }
     expect((await t.worker("/jobs/claim", { json: { judges: [] } })).status).toBe(400);
@@ -343,9 +343,9 @@ describe("worker API: long poll", () => {
       max: 32,
       waitSeconds: 0,
     };
-    expect(await judging.claim(t.identity("w1"), request)).toHaveLength(8);
+    expect((await judging.claim(t.identity("w1"), request)).jobs).toHaveLength(8);
     const started = performance.now();
-    const jobs = await judging.claim(t.identity("w2"), { ...request, waitSeconds: 5 });
+    const { jobs } = await judging.claim(t.identity("w2"), { ...request, waitSeconds: 5 });
     expect(jobs).toHaveLength(8);
     expect(performance.now() - started).toBeLessThan(1500);
   });
@@ -369,12 +369,12 @@ describe("worker API: long poll", () => {
     await Bun.sleep(20);
     expect(t.judging.status().workers.find((w) => w.name === "w2")?.connected).toBe(true);
     controller.abort();
-    expect(await gone).toEqual([]);
+    expect(await gone).toEqual({ jobs: [], slices: [] });
     t.judging.close();
-    expect(await stopped).toEqual([]);
+    expect(await stopped).toEqual({ jobs: [], slices: [] });
     expect(performance.now() - started).toBeLessThan(500);
     // After stopping, claims answer at once.
-    expect(await t.judging.claim(w2, request)).toEqual([]);
+    expect(await t.judging.claim(w2, request)).toEqual({ jobs: [], slices: [] });
   });
 });
 

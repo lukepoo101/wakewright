@@ -13,9 +13,18 @@
 // operating systems are not installed and so not checked; they come from the
 // same projects as the packages that are.
 //
+// The parent also bundles one WebAssembly module built from Rust crates
+// (apps/parent/aac-wasm, the pre-wake ring's AAC decoder, ADR 0022). Those
+// crates are not in node_modules, so their licences are recorded below by
+// hand, checked against crates.io when the lockfile changes; the check fails
+// for any crate in apps/parent/aac-wasm/Cargo.lock that the table does not
+// list at that version. symphonia's crates are MPL-2.0, whose copyleft is
+// per file: Wakewright bundles them unmodified and NOTICE says where their
+// source is, which is all MPL-2.0 asks, so MPL-2.0 is allowed for them alone.
+//
 // Usage: bun scripts/check-licences.ts    Exit 0 when all pass, 1 otherwise,
 //                                          2 when node_modules is missing.
-import { existsSync, readdirSync } from "node:fs";
+import { existsSync, readdirSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 
 const ALLOWED = new Set([
@@ -30,8 +39,50 @@ const ALLOWED = new Set([
   "Unlicense",
 ]);
 
+/** Every crate in apps/parent/aac-wasm/Cargo.lock, by name@version, with its licence. */
+export const RUST_CRATES: Record<string, string> = {
+  "autocfg@1.5.1": "Apache-2.0 OR MIT", // build script only
+  "bitflags@2.13.2": "MIT OR Apache-2.0",
+  "bytemuck@1.25.2": "Zlib OR Apache-2.0 OR MIT",
+  "lazy_static@1.5.1": "MIT OR Apache-2.0",
+  "log@0.4.35": "MIT OR Apache-2.0",
+  "num-complex@0.4.6": "MIT OR Apache-2.0",
+  "num-traits@0.2.19": "MIT OR Apache-2.0",
+  "regex-lite@0.1.9": "MIT OR Apache-2.0",
+  "smallvec@1.16.6": "MIT OR Apache-2.0",
+  "symphonia-codec-aac@0.6.1": "MPL-2.0",
+  "symphonia-common@0.6.1": "MPL-2.0",
+  "symphonia-core@0.6.1": "MPL-2.0",
+  "symphonia-metadata@0.6.1": "MPL-2.0",
+};
+/** Crates that may be MPL-2.0: bundled unmodified, source named in NOTICE. */
+const MPL_CRATES = new Set([
+  "symphonia-codec-aac",
+  "symphonia-common",
+  "symphonia-core",
+  "symphonia-metadata",
+]);
+
+/** The problems with a Cargo.lock's registry crates, against RUST_CRATES. */
+export function checkCargoLock(lock: string): string[] {
+  const problems: string[] = [];
+  for (const block of lock.split("[[package]]").slice(1)) {
+    const field = (key: string) => block.match(new RegExp(`^${key} = "([^"]*)"`, "m"))?.[1];
+    const name = field("name");
+    const version = field("version");
+    if (!name || !version || !field("source")) continue; // the crate itself
+    const licence = RUST_CRATES[`${name}@${version}`];
+    if (licence === undefined) {
+      problems.push(`${name}@${version}: not in RUST_CRATES; check its licence and add it`);
+    } else if (!allowed(licence) && !(licence === "MPL-2.0" && MPL_CRATES.has(name))) {
+      problems.push(`${name}@${version}: ${licence}`);
+    }
+  }
+  return problems;
+}
+
 const store = join(import.meta.dir, "..", "node_modules", ".bun");
-if (!existsSync(store)) {
+if (import.meta.main && !existsSync(store)) {
   console.error("check-licences: node_modules/.bun is missing; run `mise run setup` first");
   process.exit(2);
 }
@@ -78,11 +129,17 @@ if (import.meta.main) {
       failures.push(`${manifest.name}@${manifest.version}: ${licence || "no licence field"}`);
   }
 
+  const cargoLock = join(import.meta.dir, "..", "apps", "parent", "aac-wasm", "Cargo.lock");
+  const crates = checkCargoLock(readFileSync(cargoLock, "utf8"));
+  for (const c of crates) failures.push(`Rust crate ${c}`);
+
   if (failures.length) {
     for (const f of failures) console.error(`check-licences: not allowed: ${f}`);
     console.error("check-licences: see scripts/check-licences.ts for the policy");
     process.exitCode = 1;
   } else {
-    console.log(`check-licences: ${checked} packages, all under allowed licences`);
+    console.log(
+      `check-licences: ${checked} packages and ${Object.keys(RUST_CRATES).length} Rust crates, all under allowed licences`,
+    );
   }
 }

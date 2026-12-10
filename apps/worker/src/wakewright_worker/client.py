@@ -6,8 +6,9 @@ source of truth). The worker only ever makes outbound requests.
 
 from __future__ import annotations
 
+from collections.abc import Sequence
 from dataclasses import asdict, dataclass, field
-from typing import Any, cast
+from typing import TYPE_CHECKING, Any, cast
 from urllib.parse import quote
 
 import httpx
@@ -15,7 +16,12 @@ import httpx
 from wakewright_worker import __version__
 from wakewright_worker.judges import FailureReason, JudgeResult
 
-PROTOCOL = 3
+if TYPE_CHECKING:
+    from wakewright_worker.prewake import Slice
+
+# 4: capabilities, and pre-wake slice jobs for a worker that offers
+# `prewake_slicer`. A parent that speaks 2 to 4 serves this worker.
+PROTOCOL = 4
 API = "/api/worker/v1"
 
 
@@ -90,6 +96,26 @@ class Job:
     wake_word: str
     judges: list[JobJudge]
     lease_expires_at: str
+
+
+@dataclass(frozen=True)
+class SliceJob:
+    """Pre-wake audio to search for missed wake words (protocol 4). Times
+    are whole ms from the start of the job's audio."""
+
+    id: str
+    wake_word: str
+    duration_ms: int
+    trigger_ms: int
+    masks: list[tuple[int, int]]
+    fuzzy: bool
+    lease_expires_at: str
+
+
+@dataclass(frozen=True)
+class Claim:
+    jobs: list[Job]
+    slices: list[SliceJob] = field(default_factory=list[SliceJob])
 
 
 @dataclass(frozen=True)
@@ -208,11 +234,18 @@ class ParentClient:
             raise Unreachable(f"{method} {path}: HTTP {r.status_code}")
         raise ParentError(f"{method} {path}: HTTP {r.status_code}: {body}")
 
-    def claim(self, types: list[TypeOffer], max_jobs: int, wait_seconds: int) -> list[Job]:
+    def claim(
+        self,
+        types: list[TypeOffer],
+        max_jobs: int,
+        wait_seconds: int,
+        capabilities: Sequence[str] = (),
+    ) -> Claim:
         body = {
             "protocol": PROTOCOL,
             "worker": {"name": self.worker_name, "version": __version__},
             "types": [t.to_wire() for t in types],
+            "capabilities": list(capabilities),
             "max": max_jobs,
             "waitSeconds": wait_seconds,
         }
@@ -220,7 +253,7 @@ class ParentClient:
         r = self._send("POST", "/jobs/claim", json=body, timeout=wait_seconds + 15.0)
         try:
             data = cast(dict[str, Any], r.json())
-            return [
+            jobs = [
                 Job(
                     id=str(j["id"]),
                     clip_id=str(j["clipId"]),
@@ -237,12 +270,41 @@ class ParentClient:
                 )
                 for j in data["jobs"]
             ]
+            slices = [
+                SliceJob(
+                    id=str(s["id"]),
+                    wake_word=str(s["wakeWord"]),
+                    duration_ms=int(s["durationMs"]),
+                    trigger_ms=int(s["triggerMs"]),
+                    masks=[(int(m["startMs"]), int(m["endMs"])) for m in s["masks"]],
+                    fuzzy=bool(s["fuzzy"]),
+                    lease_expires_at=str(s["leaseExpiresAt"]),
+                )
+                for s in cast(list[dict[str, Any]], data.get("slices") or [])
+            ]
+            return Claim(jobs, slices)
         except (ValueError, KeyError, TypeError) as e:
             raise ParentError(f"unexpected claim response: {e!r}") from None
 
     def audio(self, clip_id: str) -> bytes:
         path = f"/clips/{quote(clip_id, safe='')}/audio"
         return self._send("GET", path, gone=f"clip {clip_id} has no audio", timeout=60.0).content
+
+    def slice_audio(self, job_id: str) -> bytes:
+        """A slice job's audio. Keep it in memory only and drop it once done."""
+        path = f"/prewake/{quote(job_id, safe='')}/audio"
+        return self._send(
+            "GET", path, gone=f"slice job {job_id} is gone or not leased", timeout=60.0
+        ).content
+
+    def post_slices(self, job_id: str, slicer_version: str, slices: list[Slice]) -> None:
+        r = self._send(
+            "POST",
+            f"/prewake/{quote(job_id, safe='')}/results",
+            gone=f"slice job {job_id} no longer exists",
+            json={"slicerVersion": slicer_version, "slices": [s.to_wire() for s in slices]},
+        )
+        del r
 
     def post_results(self, job_id: str, results: list[Result]) -> None:
         self._send(

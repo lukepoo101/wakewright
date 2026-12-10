@@ -87,8 +87,8 @@ export function JudgesCard({ clip, judges }: { clip: Clip; judges: Judges }) {
       )}
       {j.mismatch === "missed_wake" && (
         <Alert tone="error" title="Likely missed wake word">
-          The device only nearly woke up, but the judges' weighted outcome is that this clip is its
-          wake word.
+          The device did not wake up for this clip (a near miss, or a wake word found before one it
+          did wake for), but the judges' weighted outcome is that it is its wake word.
         </Alert>
       )}
 

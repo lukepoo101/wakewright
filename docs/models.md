@@ -17,6 +17,7 @@ redistribute any of them.
 | `openwakeword`  | alexa, hey jarvis, hey mycroft, hey rhasspy (`v0.1`) | the same release                                                                                                  | CC BY-NC-SA 4.0 (non-commercial)                                                 | 3.2 MB   |
 | `microwakeword` | alexa, hey jarvis, hey mycroft, okay nabu (v2)       | [esphome/micro-wake-word-models](https://github.com/esphome/micro-wake-word-models) commit `40ff33f`, `models/v2` | Apache-2.0                                                                       | 0.2 MB   |
 | `stt`           | NVIDIA Parakeet TDT 0.6B v2, ONNX, full precision    | [istupakov/parakeet-tdt-0.6b-v2-onnx](https://huggingface.co/istupakov/parakeet-tdt-0.6b-v2-onnx) `0bbb45a`       | CC-BY-4.0 ([NVIDIA's model](https://huggingface.co/nvidia/parakeet-tdt-0.6b-v2)) | 2.5 GB   |
+| pre-wake slicer | Silero VAD 6.3, ONNX                                 | [istupakov/silero-vad-onnx](https://huggingface.co/istupakov/silero-vad-onnx) `97001b5`                           | MIT                                                                              | 2.2 MB   |
 
 Notes on each licence, as checked on 2026-11-18:
 
@@ -32,6 +33,11 @@ Notes on each licence, as checked on 2026-11-18:
   names may be third parties' trademarks; the models imply no affiliation.
 - **Parakeet TDT 0.6B v2**: NVIDIA publishes the model under CC-BY-4.0
   (attribution); the ONNX export keeps that licence.
+- **Silero VAD**: MIT, like the [snakers4/silero-vad](https://github.com/snakers4/silero-vad)
+  project it is exported from. The worker pins the exact file by URL,
+  revision, size (2,204,103 bytes) and SHA-256. It is downloaded only with
+  the `stt` judge, because the [pre-wake slicer](workers.md#pre-wake-slice-jobs-protocol-4)
+  runs with it and listens with the same loaded Parakeet model.
 
 The `microwakeword-custom` judge runs a model file you put in the worker's
 custom model directory yourself ([judges.md](judges.md#your-own-microwakeword-model));

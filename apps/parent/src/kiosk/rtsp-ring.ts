@@ -157,6 +157,11 @@ export class RtspRing {
     run.device = { offset: (this.sampleOf[last] ?? 0) + delta, wallMs: deviceWallMs };
   }
 
+  /** Parent wall clock (ms) of the newest unit's first sample, or null when empty. */
+  newestWallMs(): number | null {
+    return this.count === 0 ? null : this.wallOf(this.index(this.count - 1));
+  }
+
   /** Seconds of contiguous audio ending with the newest unit. */
   bufferedSeconds(): number {
     if (this.count === 0) return 0;

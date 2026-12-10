@@ -8,6 +8,7 @@
 // Derived when clips are read, from stored clips and outcomes: nothing is
 // stored, so changing a weight or the rule changes it with the outcomes.
 
+import type { CaptureReason } from "./db/clips.ts";
 import type { Outcome } from "./outcome.ts";
 
 /** The retry must come at least this long after the clip... */
@@ -20,13 +21,16 @@ export interface RetryClip {
   deviceId: string;
   wakeWord: string;
   capturedAt: string;
-  kind: "fired" | "near_miss";
+  kind: CaptureReason;
   outcome: Outcome;
 }
 
-/** Whether a clip could be a missed first attempt: a near miss or uncertain. */
+/**
+ * Whether a clip could be a missed first attempt: a near miss, a pre-wake
+ * miss (the device did not act on either), or uncertain.
+ */
 export function couldBeMissed(clip: Pick<RetryClip, "kind" | "outcome">): boolean {
-  return clip.kind === "near_miss" || clip.outcome === "uncertain";
+  return clip.kind !== "fired" || clip.outcome === "uncertain";
 }
 
 /** Whether `later` is a retry that succeeded after `clip`. */

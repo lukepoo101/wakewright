@@ -30,6 +30,7 @@ one or the other, not both. One trailing newline in a file is ignored.
 | `WAKEWRIGHT__WORKERS__<NAME>__ENABLED`    | `true`                        | `false` pauses a declared worker: it stays connected but gets no clips.                                                                                                                                                                           |
 | `WAKEWRIGHT__COLLECTOR__INTERVAL_SECONDS` | `10`                          | How often each device is asked for new clips (1–3600). A device keeps only its last 10 wake words and 10 near misses, so keep this well under the time it takes to hear 10.                                                                       |
 | `WAKEWRIGHT__COLLECTOR__TIMEOUT_SECONDS`  | `10`                          | How long one call to a device may take before it counts as failed (1–120).                                                                                                                                                                        |
+| `WAKEWRIGHT__PREWAKE__FUZZY_MATCH`        | `false`                       | `true`: the pre-wake slicer ([ADR 0022](adr/0022-rtsp-prewake-ring.md)) also stores near spellings of the wake word (edit distance up to 2), tagged `fuzzy`. Off, it stores only exact matches.                                                   |
 
 ## First-run setup or a configured password
 

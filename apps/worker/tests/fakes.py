@@ -33,6 +33,19 @@ class FakeJob:
 
 
 @dataclass
+class FakeSliceJob:
+    """A pre-wake slice job (protocol 4): its audio is a WAV in `audio`."""
+
+    id: str
+    audio: bytes
+    wake_word: str = "alexa"
+    trigger_ms: int = 0
+    masks: list[tuple[int, int]] = field(default_factory=list[tuple[int, int]])
+    fuzzy: bool = False
+    lease_seconds: float = 120.0
+
+
+@dataclass
 class FakeParent:
     """State and behaviour of the fake parent; `serve()` starts it."""
 
@@ -40,6 +53,8 @@ class FakeParent:
     queue: list[FakeJob] = field(default_factory=list[FakeJob])
     leases: dict[str, datetime] = field(default_factory=dict[str, datetime])
     claims: list[dict[str, Any]] = field(default_factory=list[dict[str, Any]])
+    slice_queue: list[FakeSliceJob] = field(default_factory=list[FakeSliceJob])
+    slice_results: dict[str, dict[str, Any]] = field(default_factory=dict[str, dict[str, Any]])
     results: dict[str, list[dict[str, Any]]] = field(
         default_factory=dict[str, list[dict[str, Any]]]
     )
@@ -60,6 +75,11 @@ class FakeParent:
                 job.clip_id, audio if audio is not None else write_wav(noise(3.0))
             )
             self.queue.append(job)
+            self.changed.notify_all()
+
+    def add_slices(self, job: FakeSliceJob) -> None:
+        with self.lock:
+            self.slice_queue.append(job)
             self.changed.notify_all()
 
     def wait_for(self, predicate: Any, timeout: float = 10.0) -> bool:
@@ -115,6 +135,9 @@ class FakeParent:
             def do_GET(self) -> None:
                 if not self._authorised():
                     return None
+                slices = "/api/worker/v1/prewake/"
+                if self.path.startswith(slices) and self.path.endswith("/audio"):
+                    return self._slice_audio(self.path[len(slices) : -len("/audio")])
                 prefix, suffix = "/api/worker/v1/clips/", "/audio"
                 if not (self.path.startswith(prefix) and self.path.endswith(suffix)):
                     return self._reply(404)
@@ -137,7 +160,28 @@ class FakeParent:
                 prefix, suffix = "/api/worker/v1/jobs/", "/results"
                 if self.path.startswith(prefix) and self.path.endswith(suffix):
                     return self._results(self.path[len(prefix) : -len(suffix)], body)
+                prefix = "/api/worker/v1/prewake/"
+                if self.path.startswith(prefix) and self.path.endswith(suffix):
+                    return self._slice_results(self.path[len(prefix) : -len(suffix)], body)
                 return self._reply(404)
+
+            def _slice_audio(self, job_id: str) -> None:
+                with parent.lock:
+                    job = next((j for j in parent.slice_queue if j.id == job_id), None)
+                    leased = parent.leases.get(job_id)
+                if job is None or leased is None or leased <= datetime.now(UTC):
+                    return self._reply(404, {"error": "not_found"})
+                return self._reply(200, job.audio, "audio/wav")
+
+            def _slice_results(self, job_id: str, body: dict[str, Any]) -> None:
+                with parent.lock:
+                    lease = parent.leases.get(job_id)
+                    if lease is None or lease <= datetime.now(UTC):
+                        return self._reply(409, {"error": "lease_expired"})
+                    parent.slice_results[job_id] = body
+                    del parent.leases[job_id]
+                    parent.changed.notify_all()
+                self._reply(204)
 
             def _claim(self, body: dict[str, Any]) -> None:
                 with parent.lock:
@@ -147,8 +191,11 @@ class FakeParent:
                 if forced:
                     detail = {"error": "forced", "supported": {"min": 1, "max": 1}}
                     return self._reply(forced, detail)
-                if body.get("protocol") not in (2, 3):
-                    return self._reply(426, {"supported": {"min": 2, "max": 3}})
+                if body.get("protocol") not in (2, 3, 4):
+                    return self._reply(426, {"supported": {"min": 2, "max": 4}})
+                slicer = body.get("protocol") == 4 and "prewake_slicer" in (
+                    body.get("capabilities") or []
+                )
                 offered = {t["id"] for t in body["types"]}
                 deadline = time.monotonic() + min(float(body["waitSeconds"]), 0.3)
                 with parent.lock:
@@ -162,7 +209,14 @@ class FakeParent:
                             and offered & {_judge(x)["type"] for x in j.judges}
                         ][: int(body["max"])]
                         left = deadline - time.monotonic()
-                        if ready or left <= 0:
+                        open_slices = [
+                            s
+                            for s in parent.slice_queue
+                            if slicer
+                            and s.id not in parent.slice_results
+                            and (s.id not in parent.leases or parent.leases[s.id] <= now)
+                        ]
+                        if ready or open_slices or left <= 0:
                             break
                         parent.changed.wait(left)
                     jobs: list[dict[str, Any]] = []
@@ -180,7 +234,22 @@ class FakeParent:
                                 "leaseExpiresAt": expires.isoformat().replace("+00:00", "Z"),
                             }
                         )
-                self._reply(200, {"jobs": jobs})
+                    slices: list[dict[str, Any]] = []
+                    for s in [] if jobs else open_slices[: int(body["max"])]:
+                        expires = now + timedelta(seconds=s.lease_seconds)
+                        parent.leases[s.id] = expires
+                        slices.append(
+                            {
+                                "id": s.id,
+                                "wakeWord": s.wake_word,
+                                "durationMs": _duration_ms(s.audio),
+                                "triggerMs": s.trigger_ms,
+                                "masks": [{"startMs": a, "endMs": b} for a, b in s.masks],
+                                "fuzzy": s.fuzzy,
+                                "leaseExpiresAt": expires.isoformat().replace("+00:00", "Z"),
+                            }
+                        )
+                self._reply(200, {"jobs": jobs, "slices": slices})
 
             def _results(self, job_id: str, body: dict[str, Any]) -> None:
                 with parent.lock:
@@ -205,6 +274,10 @@ class FakeParent:
             self.server.shutdown()
             self.server.server_close()
             self.server = None
+
+
+def _duration_ms(wav: bytes) -> int:
+    return (len(wav) - 44) // 32
 
 
 def _judge(x: str | dict[str, Any]) -> dict[str, Any]:

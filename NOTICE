@@ -2,3 +2,15 @@ Wakewright
 Copyright 2026 The Wakewright contributors
 
 This product is licensed under the Apache License, Version 2.0 (see LICENSE).
+
+The parent bundles apps/parent/src/kiosk/aac.wasm, an AAC decoder built from
+apps/parent/aac-wasm. It contains these Rust crates, unmodified, whose source
+is published on crates.io (https://crates.io/crates/<name>/<version>):
+
+- symphonia-core, symphonia-codec-aac, symphonia-common and
+  symphonia-metadata 0.6.1: Mozilla Public License 2.0
+  (https://mozilla.org/MPL/2.0/), source at
+  https://github.com/pdeljanov/Symphonia
+- bitflags 2.13.2, lazy_static 1.5.1, log 0.4.35, num-complex 0.4.6,
+  num-traits 0.2.19, regex-lite 0.1.9, smallvec 1.16.6: MIT or Apache-2.0
+- bytemuck 1.25.2: Zlib, MIT or Apache-2.0

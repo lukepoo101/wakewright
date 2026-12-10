@@ -8,11 +8,14 @@ another. The exact wire
 format is [`docs/api/worker-v1.openapi.json`](api/worker-v1.openapi.json)
 (OpenAPI 3.1), which is the source of truth; the decisions behind it are in
 [ADR 0016](adr/0016-judging-queue-and-agreement.md) and
-[ADR 0019](adr/0019-configurable-weighted-judges.md). This is protocol 3
-(Wakewright 0.5); the path is still `/api/worker/v1`. Protocol 3 adds the
-`listening` kind and the `long_text` setting type to what a worker may
-offer ([ADR 0021](adr/0021-listening-judges.md)); nothing else changed, so
-a parent that speaks 3 still serves a protocol 2 worker.
+[ADR 0019](adr/0019-configurable-weighted-judges.md). This is protocol 4;
+the path is still `/api/worker/v1`. Protocol 3 added the `listening` kind
+and the `long_text` setting type to what a worker may offer
+([ADR 0021](adr/0021-listening-judges.md)). Protocol 4 adds
+`capabilities` to the claim and, for a worker that offers
+`prewake_slicer`, [pre-wake slice jobs](#pre-wake-slice-jobs-protocol-4)
+([ADR 0022](adr/0022-rtsp-prewake-ring.md)). Each adds only optional
+parts, so a parent that speaks 4 still serves protocol 2 and 3 workers.
 
 ## Access
 
@@ -65,7 +68,7 @@ All paths are under `/api/worker/v1`.
 
    ```json
    {
-     "protocol": 3,
+     "protocol": 4,
      "worker": { "name": "judge-laptop", "version": "0.3.0" },
      "types": [
        {
@@ -102,6 +105,7 @@ All paths are under `/api/worker/v1`.
          ]
        }
      ],
+     "capabilities": [],
      "max": 8,
      "waitSeconds": 25
    }
@@ -116,7 +120,9 @@ All paths are under `/api/worker/v1`.
    `external` says the type sends clips off the worker, so the UI warns
    before such a judge is turned on.
 
-   The answer is `{ "jobs": [...] }`, newest clips first; each job names
+   The answer is `{ "jobs": [...], "slices": [...] }`, newest clips
+   first (`slices` is empty unless the worker offers `prewake_slicer`;
+   see below); each job names
    its `id`, `clipId`, `wakeWord`, `leaseExpiresAt` and the `judges` to
    run:
 
@@ -200,13 +206,80 @@ All paths are under `/api/worker/v1`.
 
    A judge left out is offered again later. `204` means stored.
 
+## Pre-wake slice jobs (protocol 4)
+
+When a device has the pre-wake ring on
+([ADR 0022](adr/0022-rtsp-prewake-ring.md)), the parent holds the audio
+before each fired wake word in memory and asks a worker to find the wake
+words the device missed in it. Only a worker that sends
+`"capabilities": ["prewake_slicer"]` (and may run the `stt` type: the
+slicer listens with Parakeet) gets these jobs, and only in a claim that
+has no clip to judge, so they never delay judging. Wakewright's worker
+offers the capability once its `stt` judge and the pinned Silero VAD are
+loaded ([models.md](models.md)).
+
+A slice job in `slices`:
+
+```json
+{
+  "id": "01b2...",
+  "wakeWord": "alexa",
+  "durationMs": 33373,
+  "triggerMs": 34873,
+  "masks": [
+    { "startMs": 0, "endMs": 15873 },
+    { "startMs": 22873, "endMs": 26873 }
+  ],
+  "fuzzy": false,
+  "leaseExpiresAt": "2026-12-10T12:02:00.000Z"
+}
+```
+
+Every time is in whole milliseconds from the start of the job's audio
+(16 samples each). The audio stops 1.5 s before `triggerMs`, the end of
+the wake word that fired. `masks` are the parts not to search: 3 s before
+to 1 s after each clip the device already saved, and everything up to 1 s
+after an earlier fired clip.
+
+1. **Download** `GET /prewake/{id}/audio`: 16 kHz mono 16-bit PCM WAV, up
+   to about 80 s, served only to the worker holding the lease. It exists
+   only in the parent's memory; keep it in memory, never write it to disk
+   or a log, and drop it once you have answered.
+2. **Answer** with `POST /prewake/{id}/results`: only offsets and what was
+   heard, never audio.
+
+   ```json
+   {
+     "slicerVersion": "parakeet-tdt-0.6b-v2@0bbb45a+1+silero@97001b5+slicer+1",
+     "slices": [
+       {
+         "startMs": 22723,
+         "endMs": 25823,
+         "wordEndMs": 25573,
+         "match": "exact",
+         "heard": "alexa",
+         "gainDb": 6.5,
+         "vadThreshold": 0.5
+       }
+     ]
+   }
+   ```
+
+   Each slice is 1.0 to 3.1 s long. The parent cuts it from its own copy
+   and stores it as a `pre_wake_miss` clip, which the judges then judge
+   like any other. It skips a slice that runs past the audio, overlaps a
+   mask or another slice, or is `fuzzy` when the job did not allow it.
+   An empty `slices` still ends the job. `204` means done; `409` means the
+   lease expired or the job was dropped (collection paused, the ring turned
+   off, or 15 minutes passed).
+
 ## Errors to handle
 
 | Status | Meaning                                                                                     | What to do                         |
 | ------ | ------------------------------------------------------------------------------------------- | ---------------------------------- |
 | `400`  | The request does not match the schema, or names a judge or version the job did not ask for  | Fix the worker; the body says what |
 | `401`  | Missing or wrong token, replaced, or its worker was deleted                                 | Report it; retry after a while     |
-| `404`  | No such clip                                                                                | Drop the job                       |
+| `404`  | No such clip, or a slice job that is gone or not leased to you                              | Drop the job                       |
 | `409`  | The lease expired or was released (the worker was paused or changed), or the job is unknown | Drop the job and claim again       |
 | `426`  | The parent does not speak this `protocol`; the body has its range                           | Upgrade the parent or the worker   |
 

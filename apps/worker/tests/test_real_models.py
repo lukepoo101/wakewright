@@ -117,3 +117,23 @@ def test_an_own_model_judges_as_the_bundled_one_does(
             bundled.threshold,
         )
     assert own.judge(Clip("okay_nabu", noise()), settings).verdict == "abstain"
+
+
+def test_the_prewake_slicer_finds_nothing_in_audio_with_no_speech(judges: dict[str, Judge]) -> None:
+    """Silero, pinned, loads beside the stt judge's Parakeet and makes no
+    slice of 30 s of noise and silence."""
+    import numpy as np
+
+    from wakewright_worker.judges.stt import ParakeetJudge
+    from wakewright_worker.prewake import PrewakeSlicer
+
+    stt = judges["stt"]
+    assert isinstance(stt, ParakeetJudge)
+    slicer = PrewakeSlicer(stt.cache, stt)
+    slicer.prepare()
+    assert slicer.ready
+    audio = np.concatenate([silence(10.0), noise(10.0, level=0.005, seed=2), silence(10.0)])
+    t0 = time.perf_counter()
+    found = slicer.slice(audio, wake_word="alexa", trigger_ms=31_500, masks=[], fuzzy=True)
+    assert found == []
+    assert (time.perf_counter() - t0) * 1000 < 10_000

@@ -8,6 +8,7 @@ import type { Collector } from "../ingest.ts";
 import type { Judges } from "../judges.ts";
 import type { Judging } from "../judging.ts";
 import type { RtspManager } from "../kiosk/rtsp-manager.ts";
+import type { Prewake } from "../prewake.ts";
 import { version } from "../version.ts";
 import type { CollectionSessions } from "../sessions.ts";
 import { clipRoutes } from "./clips.ts";
@@ -34,6 +35,8 @@ export interface ApiDeps {
   sessions: CollectionSessions;
   /** The pre-wake rings (ADR 0022). */
   rtsp: RtspManager;
+  /** The pre-wake slicer's jobs (prewake.ts); absent in some tests. */
+  prewake?: Prewake;
   /** The collector's poll interval, shown in the UI. */
   intervalMs: number;
   /** The configured public address, if any (WAKEWRIGHT__SERVER__PUBLIC_URL). */

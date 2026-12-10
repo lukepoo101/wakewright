@@ -3,7 +3,8 @@ import { readdirSync } from "node:fs";
 import { createFakeKiosk, type FakeKiosk, type FakeKioskOptions } from "@wakewright/fake-kiosk";
 import { endPause, startPause } from "../src/db/collection.ts";
 import { getDevice } from "../src/db/devices.ts";
-import { type Parts, testParts } from "./helpers.ts";
+import { Collector } from "../src/ingest.ts";
+import { type Parts, quietLog, testParts } from "./helpers.ts";
 
 // The collector against the fake device, in-process: each poll is run by
 // hand, so nothing waits on a timer.
@@ -40,6 +41,39 @@ async function setup(
 }
 
 describe("collector", () => {
+  test("hands the fired clips to the slicer once the whole poll is stored", async () => {
+    let now = NOW;
+    const fake = createFakeKiosk({ now: () => now });
+    const parts = await testParts({ fetch: fake.fetch, now: () => now });
+    const seen: { fired: string[]; storedThen: number }[] = [];
+    const collector = new Collector({
+      db: parts.db,
+      blobs: parts.blobs,
+      devices: parts.devices,
+      log: quietLog,
+      intervalMs: 10_000,
+      now: () => now,
+      onFired: (clips) =>
+        seen.push({
+          fired: clips.map((c) => c.capture_reason),
+          storedThen:
+            parts.db.query<{ n: number }, []>("SELECT count(*) AS n FROM clips").get()?.n ?? 0,
+        }),
+    });
+    const id = await parts.devices.create({
+      name: "Kitchen",
+      source: "kiosk_satellite",
+      config: { baseUrl: "http://kitchen.test:2324" },
+      password: "dev",
+    });
+    await collector.pollDevice(id);
+    // Every clip of the poll (near misses included) was stored first.
+    expect(seen).toEqual([{ fired: ["fired", "fired", "fired", "fired"], storedThen: 6 }]);
+    now += 1000;
+    await collector.pollDevice(id);
+    expect(seen).toHaveLength(1); // nothing new: not called
+  });
+
   test("stores every clip once, with its metadata and audio", async () => {
     const t = await setup();
     expect(await t.collector.pollDevice(t.id)).toEqual({ stored: 6, discarded: 0 });

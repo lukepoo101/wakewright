@@ -25,6 +25,8 @@ import { RtspRing } from "./rtsp-ring.ts";
 //   waits at least a minute between tries. The ring keeps what it holds
 //   across a reconnect, as a separate run.
 // - Nothing from the stream is logged or stored.
+// - Whenever a device's feed stops, `onFeedStopped` listeners hear of it, so
+//   the pre-wake slicer drops what it holds for that device (prewake.ts).
 
 export type RtspState = "off" | "connecting" | "connected" | "paused" | "error";
 
@@ -85,8 +87,17 @@ export function hostOf(device: Pick<DeviceRow, "config_json">): string {
   return new URL(baseUrl).hostname.replace(/^\[(.*)\]$/, "$1");
 }
 
+/** One device's ring and the AudioSpecificConfig of the stream filling it. */
+export interface RingAccess {
+  ring: RtspRing;
+  /** Null until the first connection described the stream. */
+  config: Uint8Array | null;
+  preRollSeconds: number;
+}
+
 export class RtspManager {
   private readonly feeds = new Map<string, Feed>();
+  private readonly stopListeners = new Set<(deviceId: string) => void>();
   private stopped = false;
 
   constructor(private readonly options: RtspManagerOptions) {}
@@ -113,6 +124,7 @@ export class RtspManager {
       if (feed && (!wanted || feed.signature !== signature(device as DeviceRow))) {
         feed.stop();
         this.feeds.delete(id);
+        this.stoppedFeed(id);
       }
       if (wanted && !this.feeds.has(id)) {
         const fresh = new Feed(device as DeviceRow, this.options);
@@ -134,9 +146,22 @@ export class RtspManager {
     };
   }
 
-  /** The device's ring while connected or reconnecting, for the slicer (PR 2). */
+  /** The device's ring while connected or reconnecting. */
   ring(deviceId: string): RtspRing | null {
     return this.feeds.get(deviceId)?.ring ?? null;
+  }
+
+  /** The device's ring and its stream's audio configuration, for the slicer. */
+  access(deviceId: string): RingAccess | null {
+    const feed = this.feeds.get(deviceId);
+    return feed
+      ? { ring: feed.ring, config: feed.config, preRollSeconds: feed.preRollSeconds }
+      : null;
+  }
+
+  /** Calls `listener` with a device id whenever its feed stops and its ring is zeroed. */
+  onFeedStopped(listener: (deviceId: string) => void): void {
+    this.stopListeners.add(listener);
   }
 
   /** Tests settings without keeping anything: TLS, Digest, DESCRIBE, SETUP, TEARDOWN. */
@@ -147,14 +172,24 @@ export class RtspManager {
   /** Closes every connection and zeroes every ring. */
   stop(): void {
     this.stopped = true;
-    for (const feed of this.feeds.values()) feed.stop();
+    for (const [id, feed] of this.feeds) {
+      feed.stop();
+      this.stoppedFeed(id);
+    }
     this.feeds.clear();
+  }
+
+  private stoppedFeed(deviceId: string): void {
+    for (const listener of this.stopListeners) listener(deviceId);
   }
 }
 
 class Feed {
   readonly signature: string;
   readonly ring: RtspRing;
+  readonly preRollSeconds: number;
+  /** The stream's AudioSpecificConfig, from the last DESCRIBE. */
+  config: Uint8Array | null = null;
   private readonly log: Logger;
   private readonly now: () => number;
   private session: RtspSession | null = null;
@@ -170,7 +205,8 @@ class Feed {
     private readonly options: RtspManagerOptions,
   ) {
     this.signature = signature(device);
-    this.ring = new RtspRing(device.rtsp_pre_roll_seconds ?? RTSP_DEFAULT_PRE_ROLL_SECONDS);
+    this.preRollSeconds = device.rtsp_pre_roll_seconds ?? RTSP_DEFAULT_PRE_ROLL_SECONDS;
+    this.ring = new RtspRing(this.preRollSeconds);
     this.log = options.log.child({ device: device.id });
     this.now = options.now ?? Date.now;
   }
@@ -218,6 +254,10 @@ class Feed {
           break;
         }
         this.session = session;
+        const config = session.track?.config ?? null;
+        // Audio encoded another way cannot share a ring with what came before.
+        if (config && this.config && !sameBytes(config, this.config)) this.ring.clear();
+        this.config = config;
         await session.setup();
         await session.play();
         if (this.stopped) break;
@@ -292,4 +332,8 @@ class Feed {
       this.timer = setTimeout(resolve, ms);
     });
   }
+}
+
+function sameBytes(a: Uint8Array, b: Uint8Array): boolean {
+  return a.length === b.length && a.every((v, i) => v === b[i]);
 }

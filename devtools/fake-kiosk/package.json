@@ -11,7 +11,8 @@
     ".": "./src/server.ts",
     "./synth": "./src/synth.ts",
     "./rtsp": "./src/rtsp.ts",
-    "./tls": "./src/tls.ts"
+    "./tls": "./src/tls.ts",
+    "./aac": "./src/aac.ts"
   },
   "dependencies": {
     "@wakewright/parent": "workspace:*",

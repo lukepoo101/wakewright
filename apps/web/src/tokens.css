@@ -24,6 +24,7 @@
   --color-error-soft: #fbe6e6;
   --color-fired: #0f766e;
   --color-near-miss: #7c4dbd;
+  --color-prewake: #a1460a;
   --color-wave: #9aa3b2;
   --color-wave-progress: #2f5bd3;
   --color-focus: #2f5bd3;
@@ -70,6 +71,7 @@
     --color-error-soft: #3d1c1e;
     --color-fired: #4fd1c5;
     --color-near-miss: #c4a1ff;
+    --color-prewake: #f0a35e;
     --color-wave: #5d6573;
     --color-wave-progress: #8ab0ff;
     --color-focus: #8ab0ff;
@@ -98,6 +100,7 @@
   --color-error-soft: #3d1c1e;
   --color-fired: #4fd1c5;
   --color-near-miss: #c4a1ff;
+  --color-prewake: #f0a35e;
   --color-wave: #5d6573;
   --color-wave-progress: #8ab0ff;
   --color-focus: #8ab0ff;

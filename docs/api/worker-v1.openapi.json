@@ -2,8 +2,8 @@
   "openapi": "3.1.0",
   "info": {
     "title": "Wakewright worker API",
-    "version": "3",
-    "description": "How a worker advertises its judge types, claims clips from a Wakewright parent, downloads their audio and returns each judge's result. See docs/workers.md and docs/judges.md.",
+    "version": "4",
+    "description": "How a worker advertises its judge types, claims clips from a Wakewright parent, downloads their audio and returns each judge's result, and (protocol 4) finds missed wake words in pre-wake audio. See docs/workers.md and docs/judges.md.",
     "license": {
       "name": "Apache-2.0",
       "url": "https://www.apache.org/licenses/LICENSE-2.0"
@@ -90,6 +90,65 @@
         },
         "required": ["instance", "type", "settings"]
       },
+      "SliceJob": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string",
+            "description": "The slice job's id, for its audio and results."
+          },
+          "wakeWord": {
+            "type": "string",
+            "example": "alexa"
+          },
+          "durationMs": {
+            "type": "integer",
+            "description": "The length of the job's audio. Every time in the job and its results is in whole milliseconds from the audio's start (16 samples each)."
+          },
+          "triggerMs": {
+            "type": "integer",
+            "description": "Where the fired wake word ended. The audio stops 1500 ms before it, so the fired wake word itself is never searched."
+          },
+          "masks": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/SliceMask"
+            },
+            "description": "Audio not to search, sorted and disjoint: around clips the device already saved, and everything up to 1 s after an earlier fired clip."
+          },
+          "fuzzy": {
+            "type": "boolean",
+            "description": "Whether near spellings of the wake word may be returned too (`match: fuzzy`). When false the parent keeps only exact matches."
+          },
+          "leaseExpiresAt": {
+            "type": "string",
+            "description": "Results after this time are refused with 409. About 2 minutes after the claim."
+          }
+        },
+        "required": [
+          "id",
+          "wakeWord",
+          "durationMs",
+          "triggerMs",
+          "masks",
+          "fuzzy",
+          "leaseExpiresAt"
+        ]
+      },
+      "SliceMask": {
+        "type": "object",
+        "properties": {
+          "startMs": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "endMs": {
+            "type": "integer",
+            "minimum": 0
+          }
+        },
+        "required": ["startMs", "endMs"]
+      },
       "Error": {
         "type": "object",
         "properties": {
@@ -133,8 +192,8 @@
         "properties": {
           "protocol": {
             "type": "integer",
-            "description": "The worker protocol version the worker speaks. A parent answers 426 to a version it does not speak; this one speaks 2 to 3.",
-            "example": 3
+            "description": "The worker protocol version the worker speaks. A parent answers 426 to a version it does not speak; this one speaks 2 to 4.",
+            "example": 4
           },
           "worker": {
             "type": "object",
@@ -163,6 +222,18 @@
             "minItems": 1,
             "maxItems": 20,
             "description": "The judge types this worker can run now."
+          },
+          "capabilities": {
+            "type": "array",
+            "items": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 64
+            },
+            "maxItems": 20,
+            "default": [],
+            "description": "Protocol 4: what else the worker can do now. `prewake_slicer`: it can find missed wake words in pre-wake audio (Silero VAD and the `stt` type's Parakeet model are ready). Unknown values are ignored.",
+            "example": ["prewake_slicer"]
           },
           "max": {
             "type": "integer",
@@ -327,6 +398,64 @@
         },
         "required": ["key", "label", "type"]
       },
+      "SliceResults": {
+        "type": "object",
+        "properties": {
+          "slicerVersion": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 200,
+            "example": "parakeet-tdt-0.6b-v2@0bbb45a+1+silero@97001b5+slicer+1"
+          },
+          "slices": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/Slice"
+            },
+            "maxItems": 50,
+            "description": "Where a missed wake word was heard. Empty when none was: the job still ends."
+          }
+        },
+        "required": ["slicerVersion", "slices"]
+      },
+      "Slice": {
+        "type": "object",
+        "properties": {
+          "startMs": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "endMs": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "wordEndMs": {
+            "type": "integer",
+            "minimum": 0,
+            "description": "Where the wake word heard ends."
+          },
+          "match": {
+            "type": "string",
+            "enum": ["exact", "fuzzy"]
+          },
+          "heard": {
+            "type": "string",
+            "maxLength": 200,
+            "description": "The word or words heard, as transcribed."
+          },
+          "gainDb": {
+            "type": "number",
+            "minimum": 0,
+            "maximum": 60
+          },
+          "vadThreshold": {
+            "type": "number",
+            "minimum": 0,
+            "maximum": 1
+          }
+        },
+        "required": ["startMs", "endMs", "wordEndMs", "match", "heard", "gainDb", "vadThreshold"]
+      },
       "JobResults": {
         "type": "object",
         "properties": {
@@ -444,7 +573,7 @@
         },
         "responses": {
           "200": {
-            "description": "Jobs, possibly none",
+            "description": "Jobs, possibly none. `slices` (protocol 4) is filled only when `jobs` is empty.",
             "content": {
               "application/json": {
                 "schema": {
@@ -455,9 +584,15 @@
                       "items": {
                         "$ref": "#/components/schemas/Job"
                       }
+                    },
+                    "slices": {
+                      "type": "array",
+                      "items": {
+                        "$ref": "#/components/schemas/SliceJob"
+                      }
                     }
                   },
-                  "required": ["jobs"]
+                  "required": ["jobs", "slices"]
                 }
               }
             }
@@ -488,6 +623,128 @@
               "application/json": {
                 "schema": {
                   "$ref": "#/components/schemas/UnsupportedProtocol"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/worker/v1/prewake/{id}/audio": {
+      "get": {
+        "tags": ["worker"],
+        "summary": "A slice job's audio: 16 kHz mono 16-bit PCM WAV, held only in the parent's memory",
+        "description": "Only for the worker holding the job's lease. Keep it in memory, never on disk or in a log, and forget it once the results are sent.",
+        "security": [
+          {
+            "workerToken": []
+          }
+        ],
+        "parameters": [
+          {
+            "schema": {
+              "type": "string"
+            },
+            "required": true,
+            "name": "id",
+            "in": "path"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "The WAV file",
+            "content": {
+              "audio/wav": {
+                "schema": {
+                  "type": "string",
+                  "format": "binary"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "No token, or a token that is not a worker's: wrong, replaced, or its worker was deleted",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "No such job, or its lease expired or is another worker's",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/worker/v1/prewake/{id}/results": {
+      "post": {
+        "tags": ["worker"],
+        "summary": "Send where a slice job's missed wake words are; ends the job",
+        "description": "Only offsets and what was heard: the parent cuts each slice from its own copy and stores it as a pre-wake miss clip. Slices outside the audio, inside a mask, overlapping one another or (unless the job allowed it) fuzzy are skipped.",
+        "security": [
+          {
+            "workerToken": []
+          }
+        ],
+        "parameters": [
+          {
+            "schema": {
+              "type": "string"
+            },
+            "required": true,
+            "name": "id",
+            "in": "path"
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/SliceResults"
+              }
+            }
+          }
+        },
+        "responses": {
+          "204": {
+            "description": "Stored"
+          },
+          "400": {
+            "description": "The request is not valid",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "No token, or a token that is not a worker's: wrong, replaced, or its worker was deleted",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "The job's lease has expired, it was dropped or it is another worker's",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
                 }
               }
             }

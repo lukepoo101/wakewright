@@ -303,3 +303,143 @@ describe("0008: the pre-wake ring's settings", () => {
     db.run(`UPDATE devices SET rtsp_port = 8554, rtsp_tls_sha256 = '${"a".repeat(64)}'`);
   });
 });
+
+describe("0009: pre-wake misses rebuild clips", () => {
+  // A version 8 database with a row in every table that points at a clip.
+  function v8Database() {
+    const db = openDatabase(":memory:");
+    migrate(db, { list: migrations.slice(0, 8) });
+    db.run(
+      `INSERT INTO devices (id, name, source, config_json, created_at, updated_at)
+       VALUES ('d1', 'Office', 'kiosk_satellite', '{}', 't', 't')`,
+    );
+    db.run(
+      `INSERT INTO blobs (sha256, size, media_type, privacy_class, created_at)
+       VALUES ('aa', 1, 'audio/wav', 'audio', 't')`,
+    );
+    db.run(
+      `INSERT INTO collection_sessions (id, device_id, device_name, state, engine, limit_seconds,
+         snapshot_json, snapshot_sha256, target_json, created_at)
+       VALUES ('s1', 'd1', 'Office', 'ended', 'vsWakeWord', 60, '{}', 'x', '{}', 't')`,
+    );
+    const clip = db.query(
+      `INSERT INTO clips (id, device_id, source_ref, audio_sha256, captured_at, ingested_at,
+         capture_reason, wake_word, engine, score, threshold, peak_db, rms_db, clipped_samples,
+         duration_ms, sensitivity_json, source_meta_json, clipped_longest_run,
+         collection_session_id)
+       VALUES (?, 'd1', ?, 'aa', ?, 't', ?, 'alexa', 'vsWakeWord', 0.9, 0.5, -3, -20, 0, 3000,
+         '{"engine":"vsWakeWord"}', '{"id":"1"}', 0, ?)`,
+    );
+    clip.run("c1", "1", "2026-12-10T10:00:00.000Z", "fired", "s1");
+    clip.run("c2", "2", "2026-12-10T10:00:05.000Z", "near_miss", null);
+    db.run(
+      `INSERT INTO workers (id, name, source, token_sha256, token_created_at, created_at,
+         updated_at)
+       VALUES ('w1', 'worker', 'ui', 'hash', 't', 't', 't')`,
+    );
+    db.run(
+      `INSERT INTO judge_results (clip_id, instance_id, type, version, fingerprint, verdict,
+         duration_ms, worker, judged_at)
+       VALUES ('c1', 'stt', 'stt', 'v1', 'f', 'yes', 5, 'worker', 't'),
+              ('c2', 'stt', 'stt', 'v1', 'f', 'no', 5, 'worker', 't')`,
+    );
+    db.run(
+      `INSERT INTO judge_leases (id, clip_id, worker_id, judges_json, claimed_at, expires_at)
+       VALUES ('l1', 'c2', 'w1', '[]', 't', 't')`,
+    );
+    db.run(
+      `INSERT INTO judge_tests (id, instance_id, clip_id, created_at, expires_at)
+       VALUES ('t1', 'stt', 'c1', 't', 't')`,
+    );
+    db.run(
+      `INSERT INTO judge_attempts (instance_id, clip_id, at, outcome)
+       VALUES ('stt', 'c1', 't', 'verdict')`,
+    );
+    return db;
+  }
+
+  test("keeps every clip, its columns and every row that points at it", () => {
+    const db = v8Database();
+    const before = db.query("SELECT * FROM clips ORDER BY id").all();
+    const results = db.query("SELECT * FROM judge_results ORDER BY clip_id").all();
+    migrate(db);
+    expect(schemaVersion(db)).toBe(9);
+    const after = db.query("SELECT * FROM clips ORDER BY id").all() as Record<string, unknown>[];
+    expect(after).toEqual(
+      before.map((row) => ({
+        ...(row as object),
+        parent_clip_id: null,
+        audio_origin: "device_pcm",
+        derivation_json: null,
+      })),
+    );
+    expect(db.query("SELECT * FROM judge_results ORDER BY clip_id").all()).toEqual(results);
+    expect(db.query("SELECT clip_id FROM judge_leases").all()).toEqual([{ clip_id: "c2" }]);
+    expect(db.query("SELECT clip_id FROM judge_tests").all()).toEqual([{ clip_id: "c1" }]);
+    expect(db.query("PRAGMA foreign_key_check").all()).toEqual([]);
+    // Enforcement is back on, and the children still point at the new table.
+    expect(db.query("PRAGMA foreign_keys").get()).toEqual({ foreign_keys: 1 });
+    expect(() => db.run("DELETE FROM clips WHERE id = 'c1'")).toThrow(/FOREIGN KEY/);
+    expect(() =>
+      db.run(
+        `INSERT INTO judge_results (clip_id, instance_id, type, version, fingerprint, verdict,
+           duration_ms, worker, judged_at)
+         VALUES ('nope', 'stt', 'stt', 'v1', 'f', 'yes', 5, 'worker', 't')`,
+      ),
+    ).toThrow(/FOREIGN KEY/);
+    const indexes = db
+      .query<{ name: string }, []>(
+        "SELECT name FROM sqlite_master WHERE type = 'index' AND tbl_name = 'clips' AND sql IS NOT NULL ORDER BY name",
+      )
+      .all()
+      .map((r) => r.name);
+    expect(indexes).toEqual([
+      "clips_collection_session",
+      "clips_device_time",
+      "clips_parent",
+      "clips_time",
+    ]);
+  });
+
+  test("a pre-wake miss points at its fired clip, which may then go", () => {
+    const db = v8Database();
+    migrate(db);
+    db.run(
+      `INSERT INTO clips (id, device_id, source_ref, audio_sha256, captured_at, ingested_at,
+         capture_reason, wake_word, engine, clipped_samples, duration_ms, source_meta_json,
+         parent_clip_id, audio_origin, derivation_json)
+       VALUES ('p1', 'd1', 'prewake:1:-5000', 'aa', '2026-12-10T09:59:55.000Z', 't',
+         'pre_wake_miss', 'alexa', 'vsWakeWord', 0, 3100, '{}', 'c2', 'rtsp_aac_32k', '{}')`,
+    );
+    expect(() => db.run(`UPDATE clips SET parent_clip_id = 'nope' WHERE id = 'p1'`)).toThrow(
+      /FOREIGN KEY/,
+    );
+    expect(() => db.run("UPDATE clips SET capture_reason = 'other' WHERE id = 'p1'")).toThrow(
+      /CHECK/,
+    );
+    expect(() => db.run("UPDATE clips SET audio_origin = 'mp3' WHERE id = 'p1'")).toThrow(/CHECK/);
+    db.run("DELETE FROM judge_results WHERE clip_id = 'c2'");
+    db.run("DELETE FROM judge_leases WHERE clip_id = 'c2'");
+    db.run("DELETE FROM clips WHERE id = 'c2'");
+    expect(db.query("SELECT parent_clip_id FROM clips WHERE id = 'p1'").get()).toEqual({
+      parent_clip_id: null,
+    });
+  });
+
+  test("a rebuild that would break a foreign key is rolled back", () => {
+    const db = v8Database();
+    const list: Migration[] = [
+      ...migrations.slice(0, 8),
+      {
+        version: 9,
+        name: "0009_bad",
+        rebuildsTables: true,
+        sql: "DELETE FROM clips WHERE id = 'c1';",
+      },
+    ];
+    expect(() => migrate(db, { list })).toThrow(/broken foreign key/);
+    expect(schemaVersion(db)).toBe(8);
+    expect(db.query("SELECT count(*) AS n FROM clips").get()).toEqual({ n: 2 });
+    expect(db.query("PRAGMA foreign_keys").get()).toEqual({ foreign_keys: 1 });
+  });
+});

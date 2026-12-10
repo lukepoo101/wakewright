@@ -90,13 +90,48 @@ stream has properties to design around:
   connected. The UI and the privacy notes say so where the ring is turned
   on.
 - **Amends ADR 0016.** For the first time, the parent holds audio the
-  device did not save, so judging will also see clips that come from the
-  ring. This first step only buffers; nothing reaches the judging queue
-  yet. The next step decodes the AAC in the parent with symphonia compiled
-  to WebAssembly (MPL-2.0, so ADR 0001 holds). It aligns the snapshot with
-  the fired clip by cross-correlation, and a worker carves the missed wake
-  words. Each one is stored as a clip derived from the fired clip and
-  judged like any other.
+  device did not save, and judging sees clips that come from the ring.
+- **Decoding in the parent, without native code.** symphonia 0.6.1's
+  AAC-LC decoder is compiled to WebAssembly (`apps/parent/aac-wasm`, size
+  optimised, about 147 KB) and bundled into the distroless Bun image.
+  symphonia is MPL-2.0: file-level copyleft that ADR 0001 allows. The
+  crates are listed in `NOTICE`, the licence check reads the crate's
+  `Cargo.lock`, and CI rebuilds the module with the pinned toolchain and
+  fails if it differs byte for byte. The decoder resamples nothing: AAC at
+  16 kHz mono comes out as PCM16, and the first 2,048 samples after each
+  decoder start are discarded.
+- **Alignment or nothing.** The run is matched to the fired clip by
+  FFT normalised cross-correlation, ±3 seconds around the offset the
+  timestamps predict and then over the whole run. It must reach a
+  correlation of 0.80 and beat the best peak more than 50 ms away by 1.5
+  times. Otherwise the job is dropped with an `alignment_failed` log:
+  wall-clock times are never trusted instead.
+- **Jobs in RAM only.** After a poll batch is stored, each fired clip with
+  a ring becomes a job held in memory, never in SQLite or the blob store.
+  The job's audio stops 1.5 s before the fired wake word. Masks cover 3 s
+  before to 1 s after each clip the device saved, and everything up to 1 s
+  after an earlier fired clip, so no wake word is found twice. At most 10
+  jobs wait (the oldest is dropped); one is leased for 2 minutes and
+  dropped after 15. Every drop zeroes the audio, as does each case of the
+  lifecycle above.
+- **Worker protocol 4.** A worker that offers `prewake_slicer` claims these
+  jobs only when no clip is waiting for it, downloads the audio from
+  memory and answers with millisecond offsets and its version only
+  ([workers.md](../workers.md#pre-wake-slice-jobs-protocol-4)). Wakewright's
+  worker offers it once Parakeet and a pinned Silero VAD are ready. It
+  runs the VAD (threshold 0.5, 300 ms padding, segments of at most 15 s),
+  sets the gain as for transcription, and listens with the loaded
+  Parakeet with word times. It matches the wake word exactly. Fuzzy
+  matching (edit distance 2, words of 4 letters or more, within 25 s of the
+  trigger) is off unless `WAKEWRIGHT__PREWAKE__FUZZY_MATCH` is on.
+- **Child clips.** The parent cuts each slice from its own copy and stores
+  it with `capture_reason` `pre_wake_miss`, `parent_clip_id` (set to null
+  if the fired clip is deleted), `audio_origin` `rtsp_aac_32k` and a
+  `derivation_json` that records how it was found. Its `source_ref`
+  (`prewake:<fired ref>:<word end ms>`) makes storing idempotent. It enters
+  judging like any other clip; an `stt` yes on it counts as a missed wake.
+  Migration 0009 rebuilds `clips` for the new columns with foreign keys
+  checked before it commits.
 
 ## Consequences
 
@@ -108,5 +143,8 @@ stream has properties to design around:
   dump of a running parent could contain it.
 - `devtools/fake-kiosk` serves the camera stream over RTSPS like the real
   server, with a certificate made in memory, so the whole path is tested
-  without a tablet. The real encoder (Android MediaCodec rather than
-  FFmpeg) still needs one live check before the slicer ships.
+  without a tablet. Its AAC is synthetic, so alignment fails in development;
+  tests build matching audio in code. The real encoder (Android MediaCodec
+  rather than FFmpeg) still needs one live check on a tablet.
+- A pre-wake miss was found by Parakeet, so Parakeet agreeing with it
+  proves little. The UI says so and asks for an independent judge.

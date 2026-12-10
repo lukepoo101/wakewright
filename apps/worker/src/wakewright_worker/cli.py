@@ -30,6 +30,7 @@ from wakewright_worker.judges import JudgeType
 from wakewright_worker.judges.fake import fake_judges
 from wakewright_worker.judges.registry import build
 from wakewright_worker.models import ModelCache, ModelUnavailable
+from wakewright_worker.prewake import PrewakeSlicer
 
 log = logging.getLogger("wakewright_worker")
 
@@ -107,13 +108,15 @@ def run(cfg: config.Config, *, once: bool = False, fake: bool = False) -> int:
     log.info("configuration", extra={"config": repr(cfg), "version": __version__})
     stop = threading.Event()
     with ParentClient(cfg.parent_url, cfg.token, cfg.name) as client:
+        judges = fake_judges() if fake else build_judges(cfg)
         worker = Worker(
             client,
-            fake_judges() if fake else build_judges(cfg),
+            judges,
             batch=cfg.batch,
             wait_seconds=cfg.wait_seconds,
             stop=stop,
             heartbeat=HEARTBEAT,
+            slicer=None if fake else slicer_for(judges),
         )
 
         def on_signal(signum: int, _frame: FrameType | None) -> None:
@@ -137,6 +140,16 @@ def run(cfg: config.Config, *, once: bool = False, fake: bool = False) -> int:
             HEARTBEAT.unlink(missing_ok=True)
 
 
+def slicer_for(judges: Sequence[JudgeType]) -> PrewakeSlicer | None:
+    """The pre-wake slicer, beside the `stt` judge whose model it borrows."""
+    from wakewright_worker.judges.stt import ParakeetJudge  # noqa: PLC0415
+
+    for j in judges:
+        if isinstance(j, ParakeetJudge):
+            return PrewakeSlicer(j.cache, j)
+    return None
+
+
 def healthcheck() -> int:
     try:
         age = time.time() - HEARTBEAT.stat().st_mtime
@@ -152,19 +165,23 @@ def healthcheck() -> int:
 def download_models(cfg: config.Config, *, verify: bool = False) -> int:
     cache = ModelCache(cfg.cache_dir)
     failed = 0
-    for judge in build_judges(cfg):
-        for spec in judge.model_files():
-            try:
-                if verify and cache.is_cached(spec) and not cache.verify(spec):
-                    log.warning(
-                        "re-downloading a file that failed verification", extra={"file": spec.name}
-                    )
-                path = cache.ensure(spec)
-            except ModelUnavailable as e:
-                failed += 1
-                log.error("model download failed", extra={"judge": judge.id, "error": str(e)})
-                continue
-            log.info("model file cached", extra={"judge": judge.id, "path": str(path)})
+    judges = build_judges(cfg)
+    slicer = slicer_for(judges)
+    files = [(j.id, spec) for j in judges for spec in j.model_files()]
+    if slicer is not None:
+        files += [("prewake-slicer", spec) for spec in slicer.model_files()]
+    for judge_id, spec in files:
+        try:
+            if verify and cache.is_cached(spec) and not cache.verify(spec):
+                log.warning(
+                    "re-downloading a file that failed verification", extra={"file": spec.name}
+                )
+            path = cache.ensure(spec)
+        except ModelUnavailable as e:
+            failed += 1
+            log.error("model download failed", extra={"judge": judge_id, "error": str(e)})
+            continue
+        log.info("model file cached", extra={"judge": judge_id, "path": str(path)})
     print(f"model cache: {cache.root}", file=sys.stderr)
     return 1 if failed else 0
 

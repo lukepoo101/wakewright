@@ -10,7 +10,11 @@ import { Icon } from "./Icon.tsx";
 
 export function KindChip({ kind }: { kind: Clip["kind"] }) {
   return (
-    <span className={`${styles.chip} ${kind === "fired" ? styles.fired : styles.near}`}>
+    <span
+      className={`${styles.chip} ${
+        kind === "fired" ? styles.fired : kind === "near_miss" ? styles.near : styles.prewake
+      }`}
+    >
       <span className={styles.chipMark} aria-hidden="true" />
       {kindLabel(kind)}
     </span>

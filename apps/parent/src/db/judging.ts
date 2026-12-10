@@ -119,7 +119,8 @@ export function clipsWithJudging(ctx: OutcomeContext): {
     CASE WHEN z.outcome = 'waiting' THEN z.provisional ELSE z.outcome END AS leaning,
     CASE
       WHEN z.capture_reason = 'fired' AND z.outcome = 'no' THEN 'false_wake'
-      WHEN z.capture_reason = 'near_miss' AND z.outcome = 'yes' THEN 'missed_wake'
+      WHEN z.capture_reason IN ('near_miss', 'pre_wake_miss') AND z.outcome = 'yes'
+        THEN 'missed_wake'
     END AS mismatch
   FROM (
     SELECT y.*,

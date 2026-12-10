@@ -100,6 +100,7 @@ export function ClipsPage({ search }: { search: ClipSearch }) {
             <option value="">All kinds</option>
             <option value="fired">Wake words</option>
             <option value="near_miss">Near misses</option>
+            <option value="pre_wake_miss">Pre-wake misses</option>
           </select>
         </label>
         <label className={styles.filter}>

@@ -15,6 +15,10 @@
   with the error in `detail`, so the clip is not handed out again and again.
 - `stop` (set by SIGTERM or Ctrl+C) ends the loop after the job in hand is
   posted; jobs claimed but not started are left to their leases.
+- With the `stt` judge ready, the pre-wake slicer (prewake.py) is prepared
+  too, and the worker offers the `prewake_slicer` capability. The parent
+  sends slice jobs only when it has no clip to judge. A slice job's audio is
+  held in memory only, never logged, and dropped once its offsets are sent.
 """
 
 from __future__ import annotations
@@ -27,6 +31,10 @@ from collections.abc import Callable, Sequence
 from dataclasses import dataclass, field
 from datetime import UTC, datetime
 from pathlib import Path
+from typing import Protocol
+
+import numpy as np
+import numpy.typing as npt
 
 from wakewright_worker.audio import Clip, InvalidAudio, read_wav
 from wakewright_worker.client import (
@@ -40,11 +48,13 @@ from wakewright_worker.client import (
     ParentError,
     ProtocolMismatch,
     Result,
+    SliceJob,
     TypeOffer,
     Unauthorised,
     Unreachable,
 )
 from wakewright_worker.judges import JudgeResult, JudgeType, TemporaryFailure
+from wakewright_worker.prewake import CAPABILITY, Slice, read_job_wav
 
 log = logging.getLogger(__name__)
 
@@ -64,6 +74,32 @@ def backoff(attempt: int, start: float = BACKOFF_START, cap: float = BACKOFF_MAX
     return random.uniform(ceiling / 2, ceiling)  # noqa: S311 - not for security
 
 
+# The judge type the slicer borrows its model from.
+SLICER_NEEDS = "stt"
+
+
+class Slicer(Protocol):
+    """The pre-wake slicer as the loop uses it (prewake.PrewakeSlicer)."""
+
+    @property
+    def version(self) -> str: ...
+
+    @property
+    def ready(self) -> bool: ...
+
+    def prepare(self) -> None: ...
+
+    def slice(
+        self,
+        samples: npt.NDArray[np.int16],
+        *,
+        wake_word: str,
+        trigger_ms: int,
+        masks: Sequence[tuple[int, int]],
+        fuzzy: bool,
+    ) -> list[Slice]: ...
+
+
 @dataclass
 class _Pending:
     judge: JudgeType
@@ -79,6 +115,8 @@ class Stats:
     abstained: int = 0
     failed: int = 0
     lease_lost: int = 0
+    slice_jobs: int = 0
+    slices: int = 0
     errors: list[str] = field(default_factory=list[str])
 
 
@@ -93,6 +131,7 @@ class Worker:
         stop: threading.Event | None = None,
         heartbeat: Path | None = None,
         clock: Callable[[], float] = time.monotonic,
+        slicer: Slicer | None = None,
     ) -> None:
         self.client = client
         self.batch = batch
@@ -110,6 +149,10 @@ class Worker:
         self.stats = Stats()
         self._failures = 0
         self._connected = False
+        self.slicer = slicer
+        self._slicer_failures = 0
+        self._slicer_next_try = 0.0
+        self._slicer_ready = False
 
     # -- judges ---------------------------------------------------------------
 
@@ -145,8 +188,39 @@ class Worker:
                 },
             )
 
+        self._prepare_slicer()
+
+    def _prepare_slicer(self) -> None:
+        if (
+            self.slicer is None
+            or self._slicer_ready
+            or SLICER_NEEDS not in self.ready
+            or self.stop.is_set()
+            or self._slicer_next_try > self.clock()
+        ):
+            return
+        try:
+            self.slicer.prepare()
+        except Exception as e:  # noqa: BLE001 - any failure means "not ready yet"
+            self._slicer_failures += 1
+            delay = backoff(self._slicer_failures, start=10.0, cap=PREPARE_RETRY_MAX)
+            self._slicer_next_try = self.clock() + delay
+            log.error(
+                "the pre-wake slicer could not be prepared; retrying later",
+                extra={"error": f"{e.__class__.__name__}: {e}", "retryIn": round(delay)},
+            )
+            return
+        self._slicer_ready = self.slicer.ready
+        if self._slicer_ready:
+            log.info("pre-wake slicer ready", extra={"version": self.slicer.version})
+
     def offers(self) -> list[TypeOffer]:
         return [offer(t) for t in self.ready.values()]
+
+    def capabilities(self) -> list[str]:
+        """`prewake_slicer` once Silero and the `stt` judge's model are loaded."""
+        ok = self.slicer is not None and self._slicer_ready and SLICER_NEEDS in self.ready
+        return [CAPABILITY] if ok else []
 
     # -- loop -----------------------------------------------------------------
 
@@ -198,7 +272,9 @@ class Worker:
         try:
             self.idle = True
             try:
-                jobs = self.client.claim(self.offers(), self.batch, self.wait_seconds)
+                claim = self.client.claim(
+                    self.offers(), self.batch, self.wait_seconds, self.capabilities()
+                )
             finally:
                 self.idle = False
         except (Unreachable, NotEnabled, Unauthorised, ProtocolMismatch, ParentError) as e:
@@ -218,13 +294,18 @@ class Worker:
         self._failures = 0
         self.stats.claims += 1
         self.failing.clear()
-        for job in jobs:
+        for job in claim.jobs:
             if self.stop.is_set():
                 log.info(
                     "stopping; unstarted jobs return when their lease ends", extra={"job": job.id}
                 )
                 break
             self.process(job)
+            self._beat()
+        for sj in claim.slices:
+            if self.stop.is_set():
+                break
+            self.process_slices(sj)
             self._beat()
         return True
 
@@ -291,6 +372,74 @@ class Worker:
                 "ms": round(1000 * (time.monotonic() - started)),
             },
         )
+
+    def process_slices(self, job: SliceJob) -> None:
+        """Finds missed wake words in one slice job's audio and sends only
+        their offsets. Nothing heard is logged."""
+        if self.slicer is None or not self._slicer_ready:
+            return
+        if _expired(job.lease_expires_at):
+            log.warning("slice lease expired before the job started", extra={"job": job.id})
+            return
+        started = time.monotonic()
+        try:
+            samples = read_job_wav(self.client.slice_audio(job.id))
+        except (ParentError, InvalidAudio) as e:
+            log.warning(
+                "cannot fetch pre-wake audio; skipping", extra={"job": job.id, "error": str(e)}
+            )
+            return
+        try:
+            slices = self.slicer.slice(
+                samples,
+                wake_word=job.wake_word,
+                trigger_ms=job.trigger_ms,
+                masks=job.masks,
+                fuzzy=job.fuzzy,
+            )
+        except Exception as e:  # noqa: BLE001 - a bad job must not stop the loop
+            # The error's type only: never the audio or a transcript.
+            log.error(
+                "the pre-wake slicer failed; the job returns when its lease ends",
+                extra={"job": job.id, "error": e.__class__.__name__},
+            )
+            return
+        finally:
+            samples.fill(0)
+        if self.post_slices(job, self.slicer.version, slices):
+            self.stats.slice_jobs += 1
+            self.stats.slices += len(slices)
+            log.info(
+                "sliced pre-wake audio",
+                extra={
+                    "job": job.id,
+                    "slices": len(slices),
+                    "ms": round(1000 * (time.monotonic() - started)),
+                },
+            )
+
+    def post_slices(self, job: SliceJob, version: str, slices: list[Slice]) -> bool:
+        for attempt in range(POST_ATTEMPTS):
+            try:
+                self.client.post_slices(job.id, version, slices)
+            except (LeaseLost, Gone) as e:
+                self.stats.lease_lost += 1
+                log.warning(
+                    "slices not accepted: the lease was lost",
+                    extra={"job": job.id, "error": str(e)},
+                )
+                return False
+            except Unreachable as e:
+                if attempt + 1 == POST_ATTEMPTS or self.stop.is_set():
+                    log.error("could not post slices", extra={"job": job.id, "error": str(e)})
+                    return False
+                self.stop.wait(backoff(attempt))
+                continue
+            except ParentError as e:
+                log.error("slices refused", extra={"job": job.id, "error": str(e)})
+                return False
+            return True
+        return False
 
     def run_judge(self, judge_type: JudgeType, judge: JobJudge, clip: Clip, job: Job) -> Result:
         t0 = time.perf_counter()
