@@ -145,9 +145,11 @@ Every environment variable is listed in [configuration.md](configuration.md).
 ## Container image
 
 `deploy/docker/parent.Dockerfile` builds on `oven/bun:1.4.4-slim` and runs
-on `oven/bun:1.4.4-distroless`, both pinned by digest. The runtime image
-holds only `main.js`, the SPA and the licence, runs as uid 10001 and writes
-only to `/data` and `/tmp`, so it works with a read-only root filesystem.
+on `gcr.io/distroless/base-nossl-debian13` with the pinned `bun` binary
+copied from the build stage, both pinned by digest. The runtime image
+holds only `bun`, `main.js`, `aac.wasm`, the SPA and the licence, runs as
+uid 10001 and writes only to `/data` and `/tmp`, so it works with a
+read-only root filesystem.
 Docker is not needed locally; CI builds and tests the image.
 
 `deploy/docker/worker.Dockerfile` builds the worker's locked virtual
