@@ -239,6 +239,50 @@ describe("a new address or port", () => {
     // The same host and port keep the stored password.
     expect((await s.patch(body.id, { rtsp: s.rtsp({ password: undefined }) })).status).toBe(200);
   });
+
+  test("turning it off with a new port forgets the password and pin, so a later step cannot reuse them", async () => {
+    const s = await setUp();
+    const { body } = await s.add();
+    const newPort = s.port + 1;
+    const off = await s.patch(body.id, {
+      rtsp: s.rtsp({ enabled: false, port: newPort, password: undefined }),
+    });
+    expect(off.status).toBe(200);
+    expect(getDevice(s.t.db, body.id)).toMatchObject({
+      rtsp_enabled: 0,
+      rtsp_port: newPort,
+      rtsp_secret_id: null,
+      rtsp_tls_sha256: null,
+    });
+    expect(kinds(s)).toEqual(["device_password"]);
+
+    // Step two: turning it back on at the new port needs the password.
+    const on = await s.patch(body.id, { rtsp: s.rtsp({ port: newPort, password: undefined }) });
+    expect(on.status).toBe(422);
+    expect((await on.json()).error).toBe("rtsp_password_required");
+    // And a test at the new port has no stored password to use.
+    const probe = await s.t.request("/api/v1/devices/rtsp/test", {
+      json: {
+        baseUrl: BASE,
+        port: newPort,
+        username: RTSP_USER,
+        deviceId: body.id,
+        tlsFingerprintSha256: s.cert.fingerprintSha256,
+      },
+    });
+    expect(probe.status).toBe(422);
+    expect((await probe.json()).error).toBe("rtsp_password_required");
+  });
+
+  test("turning it off with a new port and a fresh password keeps the fresh one", async () => {
+    const s = await setUp();
+    const { body } = await s.add();
+    await s.patch(body.id, {
+      rtsp: s.rtsp({ enabled: false, port: s.port + 1, password: "for-the-new-port" }),
+    });
+    expect(getDevice(s.t.db, body.id)?.rtsp_secret_id).not.toBeNull();
+    expect(kinds(s)).toEqual(["device_password", "rtsp_password"]);
+  });
 });
 
 describe("the ring's lifecycle", () => {

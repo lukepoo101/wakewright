@@ -430,7 +430,13 @@ export function deviceRoutes(deps: DeviceRoutesDeps, guard: MiddlewareHandler<Ap
       }
       await devices.update(device, { name, config: { baseUrl }, password: input.password });
       if (ring !== undefined) await devices.setRtsp(device, ring);
-      if (hostChanged && !ring?.enabled) devices.forgetRtspCredentials(device);
+      // Turned off (or left out) across a new host or port: the stored
+      // password and pin belonged to the old one, so they are forgotten
+      // rather than kept for a later turn-on or test at the new one. A
+      // password given in this request is for the new one and stays.
+      if ((hostChanged || portChanged) && !ring?.enabled && ring?.password === undefined) {
+        devices.forgetRtspCredentials(device);
+      }
       collector.wake(device.id);
       rtsp.sync(device.id);
       return c.json(toDevice(getDevice(db, device.id) as DeviceWithCounts), 200);

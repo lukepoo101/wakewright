@@ -53,8 +53,9 @@ stream has properties to design around:
   point the parent at another server. A stored password is used only at
   the host and port it was saved for. A test needs the same address and
   port. A change of host or RTSP port needs the password entered again to
-  keep the ring on. A new host with the ring left off forgets the password
-  and the pinned certificate.
+  keep the ring on. A new host or port with the ring left off forgets the
+  password and the pinned certificate, unless a new password comes with
+  it.
 - **The password is a secret like the device password**
   ([ADR 0012](0012-device-password-encryption.md)): kind `rtsp_password`,
   AES-256-GCM, bound to its row. It is never returned by any API or logged,
