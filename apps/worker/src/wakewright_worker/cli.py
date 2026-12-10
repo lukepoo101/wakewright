@@ -44,9 +44,12 @@ def build_judges(cfg: config.Config, names: Sequence[str] | None = None) -> list
 
 
 def local_judges(cfg: config.Config) -> list[JudgeType]:
-    """The enabled types that run here; external ones need a judge's
+    """The enabled types that run here with no settings. External ones, and
+    any with a required setting (an own model's file), need a judge's
     settings from the parent, so the offline commands leave them out."""
-    return [j for j in build_judges(cfg) if not j.external]
+    return [
+        j for j in build_judges(cfg) if not j.external and not any(s.required for s in j.settings)
+    ]
 
 
 def _parser() -> argparse.ArgumentParser:

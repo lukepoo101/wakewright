@@ -17,6 +17,7 @@ def test_defaults() -> None:
     assert cfg.judges == (
         "openwakeword",
         "microwakeword",
+        "microwakeword-custom",
         "stt",
         "openai-compatible",
         "elevenlabs",

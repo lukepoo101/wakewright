@@ -92,3 +92,9 @@ def test_self_test_with_fake_judges(
         lambda cfg, names=None: [FakeJudge(answer=JudgeResult("yes"))],
     )
     assert cli.main(["self-test"]) == 1
+
+
+def test_offline_commands_leave_out_types_that_need_settings(tmp_path: Path) -> None:
+    cfg = cli.config.load({"WAKEWRIGHT_WORKER__CACHE_DIR": str(tmp_path)}, need_parent=False)
+    ids = [j.id for j in cli.local_judges(cfg)]
+    assert ids == ["openwakeword", "microwakeword", "stt"]

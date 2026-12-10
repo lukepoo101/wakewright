@@ -30,6 +30,14 @@ def _microwakeword(cache: ModelCache) -> JudgeType:
     return MicroWakeWordJudge(cache)
 
 
+def _microwakeword_custom(cache: ModelCache) -> JudgeType:
+    from wakewright_worker.judges.microwakeword_custom import (  # noqa: PLC0415
+        CustomMicroWakeWordJudge,
+    )
+
+    return CustomMicroWakeWordJudge(cache)
+
+
 def _parakeet(cache: ModelCache) -> JudgeType:
     from wakewright_worker.judges.stt import ParakeetJudge  # noqa: PLC0415
 
@@ -57,6 +65,7 @@ def _audio_question(_cache: ModelCache) -> JudgeType:
 BUILTIN: dict[str, TypeFactory] = {
     "openwakeword": _openwakeword,
     "microwakeword": _microwakeword,
+    "microwakeword-custom": _microwakeword_custom,
     "stt": _parakeet,
     "openai-compatible": _openai_compatible,
     "elevenlabs": _elevenlabs,

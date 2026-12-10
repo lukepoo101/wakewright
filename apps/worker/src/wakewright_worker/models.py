@@ -65,6 +65,9 @@ def _default_client() -> httpx.Client:
 class ModelCache:
     def __init__(self, root: Path, client_factory: ClientFactory = _default_client) -> None:
         self.root = root / "models"
+        # The owner's own model files (microwakeword-custom): never downloaded
+        # or verified here; a judge's settings name a file relative to it.
+        self.custom_root = root / "custom-models"
         self._client_factory = client_factory
 
     def path(self, spec: ModelFile) -> Path:

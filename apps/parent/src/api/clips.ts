@@ -11,11 +11,13 @@ import {
   clipSummary,
   getClipRow,
   listClips,
+  possibleRetries,
 } from "../db/clips.ts";
 import { getInstance, JUDGE_KINDS } from "../db/judges.ts";
 import type { Judges } from "../judges.ts";
 import type { Judging } from "../judging.ts";
 import { confidence, dissent } from "../outcome.ts";
+import { implicitRetryMiss, type RetryClip } from "../retry.ts";
 import { type ApiEnv, errorContent, newApi } from "./common.ts";
 
 // Collected clips: list with filters and paging, one clip with its
@@ -162,6 +164,12 @@ const Clip = z
       })
       .nullable(),
     judging: ClipJudging,
+    /**
+     * A likely missed wake word, from what happened next (src/retry.ts): a
+     * near miss or uncertain clip followed 1 to 8 s later, on the same device
+     * and wake word, by a fired clip the judges say yes to.
+     */
+    implicitRetryMiss: z.boolean(),
   })
   .openapi("Clip");
 
@@ -302,13 +310,16 @@ export function clipRoutes(
   return app
     .openapi(routes.list, (c) => {
       const q = c.req.valid("query");
+      const ctx = judging.context();
       const { rows, total } = listClips(
         db,
         toFilter(q),
         { limit: q.pageSize, offset: (q.page - 1) * q.pageSize },
-        judging.context(),
+        ctx,
       );
-      return c.json({ clips: rows.map(toClip), total, page: q.page, pageSize: q.pageSize }, 200);
+      const retries = possibleRetries(db, rows, ctx);
+      const clips = rows.map((r) => toClip(r, retries));
+      return c.json({ clips, total, page: q.page, pageSize: q.pageSize }, 200);
     })
     .openapi(routes.summary, (c) => {
       const since = new Date(Date.now() - 86_400_000).toISOString();
@@ -319,12 +330,9 @@ export function clipRoutes(
       const judged = judging.forClip(c.req.valid("param").id);
       if (!judged) return c.json(notFound, 404);
       const row = judged.clip;
-      const { newer, older } = clipNeighbours(
-        db,
-        row,
-        toFilter(c.req.valid("query")),
-        judging.context(),
-      );
+      const ctx = judging.context();
+      const { newer, older } = clipNeighbours(db, row, toFilter(c.req.valid("query")), ctx);
+      const retries = possibleRetries(db, [row], ctx);
       const types = new Map(judges.types().map((t) => [t.id, t]));
       const about = (id: string) => {
         const i = getInstance(db, id);
@@ -383,7 +391,12 @@ export function clipRoutes(
         };
       });
       return c.json(
-        { clip: toClip(row), newerId: newer, olderId: older, judges: { results, pending } },
+        {
+          clip: toClip(row, retries),
+          newerId: newer,
+          olderId: older,
+          judges: { results, pending },
+        },
         200,
       );
     })
@@ -483,7 +496,19 @@ export function parseRange(
   return [start, end];
 }
 
-function toClip(row: ClipListRow): z.infer<typeof Clip> {
+function retryClip(row: ClipListRow): RetryClip {
+  return {
+    id: row.id,
+    deviceId: row.device_id,
+    wakeWord: row.wake_word,
+    capturedAt: row.captured_at,
+    kind: row.capture_reason,
+    outcome: row.outcome,
+  };
+}
+
+/** `retries`: possibleRetries() for the rows being sent. */
+function toClip(row: ClipListRow, retries: readonly RetryClip[]): z.infer<typeof Clip> {
   const meta = JSON.parse(row.source_meta_json) as Record<string, unknown>;
   const text = (v: unknown) => (typeof v === "string" ? v : null);
   const num = (v: unknown) => (typeof v === "number" ? v : null);
@@ -537,5 +562,6 @@ function toClip(row: ClipListRow): z.infer<typeof Clip> {
       }),
       mismatch: row.mismatch,
     },
+    implicitRetryMiss: implicitRetryMiss(retryClip(row), retries),
   };
 }
