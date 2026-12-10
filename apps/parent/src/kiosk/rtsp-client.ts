@@ -221,31 +221,24 @@ export function openTls(
  * anything, so the user can compare it with the one Kiosk Satellite shows
  * before pinning it.
  */
-export function inspectCertificate(
+export async function inspectCertificate(
   host: string,
   port: number,
   options: RtspClientOptions = {},
 ): Promise<string | null> {
-  return new Promise((resolve) => {
-    const socket = tls.connect({
-      host,
-      port,
-      servername: isIP(host) ? undefined : host,
-      minVersion: "TLSv1.2",
-      rejectUnauthorized: false,
-    });
-    const done = (value: string | null) => {
-      clearTimeout(timer);
-      socket.destroy();
-      resolve(value);
-    };
-    const timer = setTimeout(() => done(null), options.timeoutMs ?? DEFAULTS.timeoutMs);
-    socket.once("error", () => done(null));
-    socket.once("secureConnect", () => {
-      const raw = socket.getPeerCertificate()?.raw;
-      done(raw ? sha256Hex(raw) : null);
-    });
-  });
+  try {
+    // An empty pin can never match a 64-hex SHA-256 fingerprint, so openTls
+    // closes the socket inside secureConnect and returns the leaf fingerprint
+    // on the mismatch error without sending any bytes.
+    const { socket, fingerprintSha256 } = await openTls(
+      { host, port, tlsFingerprintSha256: "" },
+      options,
+    );
+    socket.destroy();
+    return fingerprintSha256;
+  } catch (error) {
+    return error instanceof RtspError ? error.fingerprintSha256 : null;
+  }
 }
 
 interface Pending {

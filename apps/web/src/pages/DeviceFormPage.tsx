@@ -385,9 +385,9 @@ function DeviceForm({ device }: { device?: Device }) {
             {test.isError && <Alert tone="error">{errorMessage(test.error)}</Alert>}
             {result && <TestOutcome result={result} />}
             {saveError && (
-              <Alert tone="error" title={rtspAdviceFor(saveError.code).title}>
+              <Alert tone="error" title={adviceFor(saveError.code).title}>
                 {detailFor(saveError.code, saveError.message) && <p>{saveError.message}</p>}
-                <p>{rtspAdviceFor(saveError.code).fix}</p>
+                <p>{adviceFor(saveError.code).fix}</p>
                 {offline && (
                   <div>
                     <Button

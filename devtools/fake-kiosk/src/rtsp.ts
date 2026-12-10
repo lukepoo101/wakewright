@@ -1,4 +1,4 @@
-import { createHash, randomBytes, randomUUID, timingSafeEqual } from "node:crypto";
+import { randomBytes, randomUUID, timingSafeEqual } from "node:crypto";
 import tls from "node:tls";
 
 // A fake of Kiosk Satellite's camera stream (CameraRtspServer.kt) over TLS,
@@ -143,8 +143,9 @@ export function createFakeRtsp(options: FakeRtspOptions): FakeRtsp {
     },
   );
 
+  // RFC 2617 HTTP Digest auth requires MD5(user:realm:pass) to match Kiosk Satellite.
   function md5(text: string): string {
-    return createHash("md5").update(text).digest("hex");
+    return new Bun.CryptoHasher("md5").update(text).digest("hex");
   }
 
   function sameResource(digestUri: string, url: string): boolean {

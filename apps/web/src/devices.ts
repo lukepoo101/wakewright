@@ -93,6 +93,8 @@ export function adviceFor(code: string): { title: string; fix: string } {
       };
     case "name_taken":
       return { title: "That name is in use", fix: "Choose another name for this device." };
+    case "rtsp_password_required":
+      return { title: "Enter the RTSP password", fix: "It is stored encrypted." };
     default:
       return { title: "Something went wrong", fix: "Try again; the server log has details." };
   }
