@@ -108,7 +108,8 @@ export function decodeAdts(adts: Uint8Array, skip = DECODER_WARMUP_SAMPLES): Dec
     const pcm = new Int16Array(ex.memory.buffer, ex.out_ptr(), n).slice();
     return { pcm, frameErrors: ex.err_count() };
   } finally {
-    ex.clear();
+    // Zero the memory directly: a trap in the module (Rust panics abort)
+    // must never skip it.
     new Uint8Array(ex.memory.buffer).fill(0);
   }
 }

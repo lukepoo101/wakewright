@@ -231,7 +231,6 @@ export class Prewake {
     try {
       checkAudioConfig(access.config);
       const adts = toAdts(snapshot.units, access.config);
-      for (const unit of snapshot.units) unit.fill(0);
       try {
         run = decodeAdts(adts).pcm;
       } finally {
@@ -241,6 +240,8 @@ export class Prewake {
       if (!(error instanceof AacDecodeError)) throw error;
       log.warn("pre-wake audio could not be decoded", { code: error.code });
       return "decode_failed";
+    } finally {
+      for (const unit of snapshot.units) unit.fill(0);
     }
 
     try {
@@ -484,7 +485,8 @@ export class Prewake {
     const fromTrigger = (ms: number) => ms - job.triggerMs;
     const capturedAt = new Date(firedAt + fromTrigger(slice.wordEndMs)).toISOString();
     const startAt = new Date(firedAt + fromTrigger(slice.startMs)).toISOString();
-    if (insidePause(this.db, capturedAt) || insidePause(this.db, startAt)) return false;
+    const endAt = new Date(firedAt + fromTrigger(slice.endMs)).toISOString();
+    if ([startAt, capturedAt, endAt].some((at) => insidePause(this.db, at))) return false;
     const samples = job.pcm.slice(slice.startMs * PER_MS, slice.endMs * PER_MS);
     const wav = encodeWav(samples);
     try {

@@ -232,7 +232,9 @@ function JudgingCard({ status, now }: { status: JudgingStatus; now: number }) {
             <Link to="/clips" search={{ judges: "missed_wake" }}>
               {plural(status.missedWake, "likely missed wake word")}
             </Link>
-            <span className={styles.judgingHint}>a near miss the outcome says yes to</span>
+            <span className={styles.judgingHint}>
+              a near or pre-wake miss the outcome says yes to
+            </span>
           </li>
           <li className={styles.outcomeLine}>
             <Link to="/clips" search={{ judges: "yes" }}>

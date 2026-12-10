@@ -40,7 +40,7 @@ interface WorkerEnv extends ApiEnv {
   Variables: ApiEnv["Variables"] & { worker: WorkerIdentity };
 }
 
-/** The protocol versions this parent speaks, in words: "2 to 3". */
+/** The protocol versions this parent speaks, in words: "2 to 4". */
 const SPOKEN: string =
   (PROTOCOL.min as number) === PROTOCOL.max
     ? String(PROTOCOL.min)
