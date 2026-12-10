@@ -7,6 +7,18 @@ the pull requests merged since the last release; see
 [Semantic Versioning](https://semver.org); before 1.0, a minor release may
 break things and says how to upgrade.
 
+## 0.6.0 - 2026-12-10
+
+### Other changes
+
+- Expose touchedFullScale and nearFullScale clipping flags by @lukepoo101 in https://github.com/lukepoo101/wakewright/pull/55
+- Add opt-in speech-frame gain normalisation for STT judges by @lukepoo101 in https://github.com/lukepoo101/wakewright/pull/56
+- Add custom microWakeWord shadow judge and implicitRetryMiss telemetry by @lukepoo101 in https://github.com/lukepoo101/wakewright/pull/57
+- Add opt-in RTSPS audio-only pre-wake ring buffer (PR 1 of 2) by @lukepoo101 in https://github.com/lukepoo101/wakewright/pull/58
+- Find wake words the device missed in the pre-wake ring (PR 2 of 2) by @lukepoo101 in https://github.com/lukepoo101/wakewright/pull/59
+
+**Full Changelog**: https://github.com/lukepoo101/wakewright/compare/v0.5.0...v0.6.0
+
 ## 0.5.0 - 2026-11-19
 
 A third kind of judge, the **listening model**, asks a model that accepts
