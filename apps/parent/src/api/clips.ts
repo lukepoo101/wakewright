@@ -2,7 +2,7 @@ import type { Database } from "bun:sqlite";
 import { createRoute, z } from "@hono/zod-openapi";
 import type { MiddlewareHandler } from "hono";
 import type { BlobStore } from "../blobs.ts";
-import { isClipped } from "../clipping-rule.ts";
+import { isClipped, nearFullScale, touchedFullScale } from "../clipping-rule.ts";
 import {
   type ClipFilter,
   type ClipListRow,
@@ -122,8 +122,12 @@ const Clip = z
     clippedSamples: z.number().int(),
     /** The longest run of consecutive full-scale samples; null until measured. */
     clippedLongestRun: z.number().int().nullable(),
-    /** Whether the clipping is enough to flag (clipping.ts). */
+    /** Whether the clipping is enough to flag: a run of full-scale samples (clipping-rule.ts). */
     clipped: z.boolean(),
+    /** At least one sample reached full scale, even isolated ones (clipping-rule.ts). */
+    touchedFullScale: z.boolean(),
+    /** The peak is within 1 dB of full scale (clipping-rule.ts). */
+    nearFullScale: z.boolean(),
     durationMs: z.number().int(),
     /** vsWakeWord: the phonemes it decoded, and their edit distance from the wake word. */
     decoded: z.string().nullable(),
@@ -507,6 +511,8 @@ function toClip(row: ClipListRow): z.infer<typeof Clip> {
     clippedSamples: row.clipped_samples,
     clippedLongestRun: row.clipped_longest_run,
     clipped: isClipped(row.clipped_longest_run),
+    touchedFullScale: touchedFullScale(row.clipped_samples),
+    nearFullScale: nearFullScale(row.peak_db),
     durationMs: row.duration_ms,
     decoded: text(meta.decoded),
     editDistance: num(meta.editDistance),

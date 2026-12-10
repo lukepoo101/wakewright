@@ -2,7 +2,7 @@ import { describe, expect, test } from "bun:test";
 import { encodeWav, synthesize } from "@wakewright/fake-kiosk/synth";
 import { BlobStore } from "../src/blobs.ts";
 import { longestFullScaleRun, measureUnmeasuredClips } from "../src/clipping.ts";
-import { isClipped } from "../src/clipping-rule.ts";
+import { isClipped, nearFullScale, touchedFullScale } from "../src/clipping-rule.ts";
 import { checkClipWav } from "../src/wav.ts";
 import { migratedDb, quietLog, tempDir } from "./helpers.ts";
 
@@ -33,6 +33,59 @@ describe("clipping", () => {
     expect(isClipped(2)).toBe(false);
     expect(isClipped(3)).toBe(true);
     expect(isClipped(40)).toBe(true);
+  });
+
+  test("touching and nearing full scale are flagged apart from clipping", () => {
+    const flags = (
+      clippedSamples: number | null,
+      longestRun: number | null,
+      peakDb: number | null,
+    ) => ({
+      clipped: isClipped(longestRun),
+      touchedFullScale: touchedFullScale(clippedSamples),
+      nearFullScale: nearFullScale(peakDb),
+    });
+    // Scattered full-scale samples: touched, not clipped.
+    expect(flags(12, 1, 0)).toEqual({
+      clipped: false,
+      touchedFullScale: true,
+      nearFullScale: true,
+    });
+    // A run of three: clipped and touched.
+    expect(flags(3, 3, 0)).toEqual({ clipped: true, touchedFullScale: true, nearFullScale: true });
+    // Hot but never at full scale.
+    expect(flags(0, 0, -0.5)).toEqual({
+      clipped: false,
+      touchedFullScale: false,
+      nearFullScale: true,
+    });
+    expect(flags(0, 0, -1)).toEqual({
+      clipped: false,
+      touchedFullScale: false,
+      nearFullScale: true,
+    });
+    // Normal audio.
+    expect(flags(0, 0, -1.1)).toEqual({
+      clipped: false,
+      touchedFullScale: false,
+      nearFullScale: false,
+    });
+    expect(flags(0, 0, -12)).toEqual({
+      clipped: false,
+      touchedFullScale: false,
+      nearFullScale: false,
+    });
+    // Unmeasured run, unknown count, silent clip.
+    expect(flags(null, null, null)).toEqual({
+      clipped: false,
+      touchedFullScale: false,
+      nearFullScale: false,
+    });
+    expect(flags(2, null, -0.2)).toEqual({
+      clipped: false,
+      touchedFullScale: true,
+      nearFullScale: true,
+    });
   });
 
   test("earlier clips are measured from their stored audio, once", async () => {

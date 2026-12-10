@@ -88,15 +88,28 @@ describe("clips API", () => {
     expect(vs.total).toBe(12);
   });
 
-  test("flags a clip as clipped only for a run of full-scale samples", async () => {
+  test("flags a clip as clipped only for a run of full-scale samples, and touched for any", async () => {
     const t = await collected();
     const { clips } = await (await t.request("/api/v1/clips?pageSize=100")).json();
-    type C = { clippedSamples: number; clippedLongestRun: number; clipped: boolean };
+    type C = {
+      clippedSamples: number;
+      clippedLongestRun: number;
+      clipped: boolean;
+      touchedFullScale: boolean;
+      nearFullScale: boolean;
+      peakDb: number | null;
+    };
     // Each fake's fourth clip touches full scale at a single sample.
     const touched = clips.filter((c: C) => c.clippedSamples === 1);
     expect(touched.length).toBe(2);
-    for (const c of touched) expect(c).toMatchObject({ clippedLongestRun: 1, clipped: false });
+    for (const c of touched) {
+      expect(c).toMatchObject({ clippedLongestRun: 1, clipped: false, touchedFullScale: true });
+    }
     expect(clips.every((c: C) => c.clipped === c.clippedLongestRun >= 3)).toBe(true);
+    expect(clips.every((c: C) => c.touchedFullScale === c.clippedSamples > 0)).toBe(true);
+    expect(clips.every((c: C) => c.nearFullScale === (c.peakDb !== null && c.peakDb >= -1))).toBe(
+      true,
+    );
   });
 
   test("one clip comes with its neighbours under the same filter", async () => {
