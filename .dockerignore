@@ -10,4 +10,6 @@
 apps/worker
 !devtools/fake-kiosk/package.json
 **/node_modules
+# The AAC decoder's Rust build output; the image needs only the checked-in .wasm.
+apps/parent/aac-wasm/target
 **/test

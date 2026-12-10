@@ -12,11 +12,19 @@ import m0005 from "./migrations/0005_judge_instances.sql" with { type: "text" };
 import m0006 from "./migrations/0006_collection_sessions.sql" with { type: "text" };
 import m0007 from "./migrations/0007_listening_judges.sql" with { type: "text" };
 import m0008 from "./migrations/0008_rtsp_prewake.sql" with { type: "text" };
+import m0009 from "./migrations/0009_prewake_misses.sql" with { type: "text" };
 
 export interface Migration {
   version: number;
   name: string;
   sql: string;
+  /**
+   * The migration rebuilds a table other tables reference (DROP and
+   * RENAME), so it runs with foreign key enforcement off and is checked
+   * with PRAGMA foreign_key_check before it commits. SQLite's procedure
+   * for schema changes ALTER TABLE cannot make.
+   */
+  rebuildsTables?: boolean;
 }
 
 export const migrations: readonly Migration[] = [
@@ -28,6 +36,7 @@ export const migrations: readonly Migration[] = [
   { version: 6, name: "0006_collection_sessions", sql: m0006 },
   { version: 7, name: "0007_listening_judges", sql: m0007 },
   { version: 8, name: "0008_rtsp_prewake", sql: m0008 },
+  { version: 9, name: "0009_prewake_misses", sql: m0009, rebuildsTables: true },
 ];
 
 export interface MigrateResult {
@@ -39,7 +48,9 @@ export interface MigrateResult {
 // Applies pending migrations in order, one transaction each, tracked by
 // PRAGMA user_version. Forward only. Before changing an existing schema it
 // writes a `VACUUM INTO` copy to backupDir, and it refuses to touch a schema
-// newer than this build knows.
+// newer than this build knows. A migration that rebuilds a referenced table
+// runs with foreign keys off (they cannot be turned off inside a
+// transaction) and must leave no violation behind.
 export function migrate(
   db: Database,
   options: { backupDir?: string; list?: readonly Migration[] } = {},
@@ -65,10 +76,27 @@ export function migrate(
   }
 
   for (const m of pending) {
-    db.transaction(() => {
-      db.run(m.sql);
-      db.run(`PRAGMA user_version = ${m.version}`);
-    })();
+    const enforced =
+      db.query<{ foreign_keys: number }, []>("PRAGMA foreign_keys").get()?.foreign_keys === 1;
+    const off = m.rebuildsTables === true && enforced;
+    if (off) db.run("PRAGMA foreign_keys = OFF");
+    try {
+      db.transaction(() => {
+        db.run(m.sql);
+        if (m.rebuildsTables) {
+          const broken = db.query("PRAGMA foreign_key_check").all();
+          if (broken.length > 0) {
+            throw new Error(
+              `Migration ${m.name} would leave ${broken.length} broken foreign key(s): ` +
+                JSON.stringify(broken.slice(0, 5)),
+            );
+          }
+        }
+        db.run(`PRAGMA user_version = ${m.version}`);
+      })();
+    } finally {
+      if (off) db.run("PRAGMA foreign_keys = ON");
+    }
   }
   return { from, to: latest, backup };
 }

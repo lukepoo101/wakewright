@@ -14,8 +14,9 @@ import { Collector } from "../src/ingest.ts";
 import { Judges } from "../src/judges.ts";
 import { Judging } from "../src/judging.ts";
 import type { RtspClientOptions } from "../src/kiosk/rtsp-client.ts";
-import { RtspManager } from "../src/kiosk/rtsp-manager.ts";
+import { type RingAccess, RtspManager } from "../src/kiosk/rtsp-manager.ts";
 import { createLogger, type Logger } from "../src/log.ts";
+import { Prewake } from "../src/prewake.ts";
 import { openPause } from "../src/db/collection.ts";
 import { CollectionSessions } from "../src/sessions.ts";
 import type { DeclaredWorker } from "../src/config.ts";
@@ -53,6 +54,7 @@ export interface Parts {
   workers: Workers;
   sessions: CollectionSessions;
   rtsp: RtspManager;
+  prewake: Prewake;
   dataDir: string;
 }
 
@@ -71,6 +73,8 @@ export async function testParts(
     log?: Logger;
     /** The pre-wake rings' client (a test CA, short timeouts). */
     rtspClient?: RtspClientOptions;
+    /** Where the slicer reads rings from, instead of the RTSP manager. */
+    rings?: { access(deviceId: string): RingAccess | null };
   } = {},
 ): Promise<Parts> {
   const db = options.db ?? migratedDb();
@@ -128,7 +132,31 @@ export async function testParts(
     client: options.rtspClient ?? { timeoutMs: 2000, describeTimeoutMs: 2000 },
     backoff: { minMs: 20, maxMs: 200, userFixMs: 200 },
   });
-  return { db, blobs, devices, collector, judging, judges, workers, sessions, rtsp, dataDir };
+  const prewake = new Prewake({
+    db,
+    blobs,
+    rings: options.rings ?? rtsp,
+    log: options.log ?? quietLog,
+    now: options.now,
+    settle: false,
+    onQueued: () => judging.notify(),
+    onStored: () => judging.notify(),
+  });
+  rtsp.onFeedStopped((deviceId) => prewake.dropDevice(deviceId));
+  judging.setSlices(prewake);
+  return {
+    db,
+    blobs,
+    devices,
+    collector,
+    judging,
+    judges,
+    workers,
+    sessions,
+    rtsp,
+    prewake,
+    dataDir,
+  };
 }
 
 export async function testApi(
@@ -141,6 +169,7 @@ export async function testApi(
     declared?: DeclaredWorker[];
     log?: Logger;
     rtspClient?: RtspClientOptions;
+    rings?: { access(deviceId: string): RingAccess | null };
   } = {},
 ) {
   const parts = await testParts(options);

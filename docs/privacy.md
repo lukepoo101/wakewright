@@ -45,6 +45,14 @@ anyone in the room, including guests and children.
   - That audio is never written to disk. It is dropped at once when you
     pause collection, turn the buffer off, remove the device or stop
     Wakewright.
+  - After a wake word, the audio before it is decoded and handed, from
+    memory, to one worker that runs the `stt` judge. The worker keeps it
+    in memory, never logs it or what it heard, and sends back only times.
+    The parent drops the job when the worker answers, after 15 minutes, or
+    in any of the cases above, and zeroes the audio.
+  - Only the short slices around wake words the tablet missed are kept.
+    Each is stored as a 3-second-or-shorter "pre-wake miss" clip, linked
+    to the wake it came before, and is judged and deleted like any other.
   - While connected, Kiosk Satellite keeps the tablet's camera running.
     Wakewright receives no video, but tell the people in the room.
 - **Behind a login.** The web UI and every clip need the admin account,

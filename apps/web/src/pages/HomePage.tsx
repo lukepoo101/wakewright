@@ -91,6 +91,8 @@ export function HomePage() {
       <section className={styles.tiles} aria-label="At a glance">
         <Tile label="Last 24 hours" value={plural(totals.last24h.fired, "wake word")}>
           and {plural(totals.last24h.nearMiss, "near miss", "near misses")}
+          {totals.last24h.preWakeMiss > 0 &&
+            `, ${plural(totals.last24h.preWakeMiss, "pre-wake miss", "pre-wake misses")}`}
         </Tile>
         <Tile label="All clips" value={totals.total.toLocaleString("en-GB")}>
           latest {ago(totals.lastClipAt, now)}

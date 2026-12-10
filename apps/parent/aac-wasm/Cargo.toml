@@ -1,0 +1,25 @@
+# The parent's AAC-LC decoder for the pre-wake ring (ADR 0022), compiled to
+# an import-free WebAssembly module that Bun loads: no native addon, no
+# FFmpeg. Only symphonia's core and AAC crates (MPL-2.0), unmodified and
+# without default features. Rebuild with ./build.sh; see README.md.
+[package]
+name = "wakewright_aac"
+version = "0.1.0"
+edition = "2024"
+license = "Apache-2.0"
+publish = false
+
+[dependencies]
+symphonia-codec-aac = { version = "=0.6.1", default-features = false }
+symphonia-core = { version = "=0.6.1", default-features = false }
+
+[lib]
+crate-type = ["cdylib"]
+
+[profile.release]
+# "s" was both smaller and faster than "z" in the spike (ADR 0022).
+opt-level = "s"
+lto = true
+codegen-units = 1
+panic = "abort"
+strip = true

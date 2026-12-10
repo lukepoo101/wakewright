@@ -5,13 +5,22 @@ import type { BlobStore } from "../blobs.ts";
 import { getClipRow } from "../db/clips.ts";
 import { JUDGE_KINDS } from "../db/judges.ts";
 import { SETTING_TYPES } from "../judge-settings.ts";
-import { type Judging, PROTOCOL } from "../judging.ts";
+import { type Judging, PREWAKE_CAPABILITY, PREWAKE_TYPE, PROTOCOL } from "../judging.ts";
+import {
+  MAX_SLICE_MS,
+  MIN_SLICE_MS,
+  PREWAKE_LEASE_MS,
+  type Prewake,
+  TRIGGER_GUARD_MS,
+} from "../prewake.ts";
 import type { WorkerIdentity, Workers } from "../workers.ts";
 import { type ApiEnv, errorContent, newApi } from "./common.ts";
 
-// The worker API, /api/worker/v1 (protocol 3; protocol 2 workers too): workers advertise the judge
-// types they offer and claim clips to judge (a long poll), download their
-// audio and send back each judge's result. It is
+// The worker API, /api/worker/v1 (protocol 4; protocol 2 and 3 workers
+// too): workers advertise the judge types they offer and claim clips to
+// judge (a long poll), download their audio and send back each judge's
+// result. A protocol 4 worker with the `prewake_slicer` capability also
+// gets pre-wake slice jobs when there is nothing to judge (prewake.ts). It is
 // authenticated only by a worker's own token (ADR 0018), never by a user
 // session. docs/workers.md describes it for people writing a worker;
 // docs/api/worker-v1.openapi.json is the committed document
@@ -142,6 +151,14 @@ const ClaimRequest = z
         message: "Each judge type may be offered once.",
       })
       .openapi({ description: "The judge types this worker can run now." }),
+    capabilities: z
+      .array(z.string().min(1).max(64))
+      .max(20)
+      .default([])
+      .openapi({
+        description: `Protocol 4: what else the worker can do now. \`${PREWAKE_CAPABILITY}\`: it can find missed wake words in pre-wake audio (Silero VAD and the \`${PREWAKE_TYPE}\` type's Parakeet model are ready). Unknown values are ignored.`,
+        example: [PREWAKE_CAPABILITY],
+      }),
     max: z
       .number()
       .int()
@@ -185,6 +202,64 @@ const Job = z
     }),
   })
   .openapi("Job");
+
+const Mask = z
+  .object({ startMs: z.number().int().min(0), endMs: z.number().int().min(0) })
+  .openapi("SliceMask");
+
+const SliceJob = z
+  .object({
+    id: z.string().openapi({ description: "The slice job's id, for its audio and results." }),
+    wakeWord: z.string().openapi({ example: "alexa" }),
+    durationMs: z.number().int().openapi({
+      description:
+        "The length of the job's audio. Every time in the job and its results is in whole milliseconds from the audio's start (16 samples each).",
+    }),
+    triggerMs: z
+      .number()
+      .int()
+      .openapi({
+        description: `Where the fired wake word ended. The audio stops ${TRIGGER_GUARD_MS} ms before it, so the fired wake word itself is never searched.`,
+      }),
+    masks: z.array(Mask).openapi({
+      description:
+        "Audio not to search, sorted and disjoint: around clips the device already saved, and everything up to 1 s after an earlier fired clip.",
+    }),
+    fuzzy: z.boolean().openapi({
+      description:
+        "Whether near spellings of the wake word may be returned too (`match: fuzzy`). When false the parent keeps only exact matches.",
+    }),
+    leaseExpiresAt: z.string().openapi({
+      description: `Results after this time are refused with 409. About ${PREWAKE_LEASE_MS / 60_000} minutes after the claim.`,
+    }),
+  })
+  .openapi("SliceJob");
+
+const Slice = z
+  .object({
+    startMs: z.number().int().min(0),
+    endMs: z.number().int().min(0),
+    wordEndMs: z.number().int().min(0).openapi({ description: "Where the wake word heard ends." }),
+    match: z.enum(["exact", "fuzzy"]),
+    heard: z.string().max(200).openapi({ description: "The word or words heard, as transcribed." }),
+    gainDb: z.number().min(0).max(60),
+    vadThreshold: z.number().min(0).max(1),
+  })
+  .refine((s) => s.endMs - s.startMs >= MIN_SLICE_MS && s.endMs - s.startMs <= MAX_SLICE_MS, {
+    message: `A slice is ${MIN_SLICE_MS} to ${MAX_SLICE_MS} ms long.`,
+  })
+  .openapi("Slice");
+
+const SliceResults = z
+  .object({
+    slicerVersion: z.string().min(1).max(200).openapi({
+      example: "parakeet-tdt-0.6b-v2@0bbb45a+1+silero@97001b5+slicer+1",
+    }),
+    slices: z.array(Slice).max(50).openapi({
+      description: "Where a missed wake word was heard. Empty when none was: the job still ends.",
+    }),
+  })
+  .openapi("SliceResults");
 
 const Unsupported = z
   .object({
@@ -231,6 +306,8 @@ const ClipParam = z.object({
   clipId: z.string().openapi({ param: { name: "clipId", in: "path" } }),
 });
 
+const SliceParam = z.object({ id: z.string().openapi({ param: { name: "id", in: "path" } }) });
+
 const security = [{ [WORKER_AUTH]: [] }];
 const unauthorised = errorContent(
   "No token, or a token that is not a worker's: wrong, replaced, or its worker was deleted",
@@ -250,8 +327,13 @@ const routes = {
     },
     responses: {
       200: {
-        description: "Jobs, possibly none",
-        content: { "application/json": { schema: z.object({ jobs: z.array(Job) }) } },
+        description:
+          "Jobs, possibly none. `slices` (protocol 4) is filled only when `jobs` is empty.",
+        content: {
+          "application/json": {
+            schema: z.object({ jobs: z.array(Job), slices: z.array(SliceJob) }),
+          },
+        },
       },
       400: errorContent("The request is not valid"),
       401: unauthorised,
@@ -275,6 +357,43 @@ const routes = {
       },
       401: unauthorised,
       404: errorContent("No such clip"),
+    },
+  }),
+  sliceAudio: createRoute({
+    method: "get",
+    path: "/prewake/{id}/audio",
+    tags: ["worker"],
+    summary: "A slice job's audio: 16 kHz mono 16-bit PCM WAV, held only in the parent's memory",
+    description:
+      "Only for the worker holding the job's lease. Keep it in memory, never on disk or in a log, and forget it once the results are sent.",
+    security,
+    request: { params: SliceParam },
+    responses: {
+      200: {
+        description: "The WAV file",
+        content: { "audio/wav": { schema: z.string().openapi({ format: "binary" }) } },
+      },
+      401: unauthorised,
+      404: errorContent("No such job, or its lease expired or is another worker's"),
+    },
+  }),
+  sliceResults: createRoute({
+    method: "post",
+    path: "/prewake/{id}/results",
+    tags: ["worker"],
+    summary: "Send where a slice job's missed wake words are; ends the job",
+    description:
+      "Only offsets and what was heard: the parent cuts each slice from its own copy and stores it as a pre-wake miss clip. Slices outside the audio, inside a mask, overlapping one another or (unless the job allowed it) fuzzy are skipped.",
+    security,
+    request: {
+      params: SliceParam,
+      body: { required: true, content: { "application/json": { schema: SliceResults } } },
+    },
+    responses: {
+      204: { description: "Stored" },
+      400: errorContent("The request is not valid"),
+      401: unauthorised,
+      409: errorContent("The job's lease has expired, it was dropped or it is another worker's"),
     },
   }),
   results: createRoute({
@@ -307,8 +426,9 @@ export function workerRoutes(deps: {
   blobs: BlobStore;
   judging: Judging;
   workers: Workers;
+  prewake?: Prewake;
 }) {
-  const { db, blobs, judging } = deps;
+  const { db, blobs, judging, prewake } = deps;
   const app = newApi<WorkerEnv>();
   app.use("*", workerAuth(deps.workers));
   // The protocol is checked before the body is validated, so a newer
@@ -335,8 +455,35 @@ export function workerRoutes(deps: {
       // A long poll outlasts Bun's default 10 s idle timeout.
       const server = c.env as { timeout?: (req: Request, seconds: number) => void } | undefined;
       server?.timeout?.(c.req.raw, Math.ceil(body.waitSeconds) + 15);
-      const jobs = await judging.claim(c.get("worker"), body, c.req.raw.signal);
-      return c.json({ jobs }, 200);
+      const claimed = await judging.claim(c.get("worker"), body, c.req.raw.signal);
+      return c.json(claimed, 200);
+    })
+    .openapi(routes.sliceAudio, (c) => {
+      const wav = prewake?.audio(c.get("worker").id, c.req.valid("param").id) ?? null;
+      if (!wav) {
+        return c.json(
+          { error: "not_found", message: "No such job, or its lease is not this worker's." },
+          404,
+        );
+      }
+      return c.body(wav.buffer as ArrayBuffer, 200, {
+        "Content-Type": "audio/wav",
+        "Content-Length": String(wav.length),
+        "Cache-Control": "private, no-store",
+      });
+    })
+    .openapi(routes.sliceResults, async (c) => {
+      const outcome = prewake
+        ? await prewake.submit(c.get("worker").id, c.req.valid("param").id, c.req.valid("json"))
+        : ({ ok: false, reason: "stale" } as const);
+      if (outcome.ok) return c.body(null, 204);
+      return c.json(
+        {
+          error: "lease_expired",
+          message: "This job's lease has expired, it was dropped or it is not this worker's.",
+        },
+        409,
+      );
     })
     .openapi(routes.audio, async (c) => {
       const clip = getClipRow(db, c.req.valid("param").clipId);
@@ -410,7 +557,7 @@ export function workerOpenApiDocument() {
       title: "Wakewright worker API",
       version: String(PROTOCOL.max),
       description:
-        "How a worker advertises its judge types, claims clips from a Wakewright parent, downloads their audio and returns each judge's result. See docs/workers.md and docs/judges.md.",
+        "How a worker advertises its judge types, claims clips from a Wakewright parent, downloads their audio and returns each judge's result, and (protocol 4) finds missed wake words in pre-wake audio. See docs/workers.md and docs/judges.md.",
       license: { name: "Apache-2.0", url: "https://www.apache.org/licenses/LICENSE-2.0" },
     },
   });

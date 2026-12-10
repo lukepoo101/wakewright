@@ -11,6 +11,13 @@ import {
 
 // Clips and the blobs holding their audio.
 
+/**
+ * fired and near_miss come from the device; pre_wake_miss is carved from
+ * the pre-wake ring before a fired clip (prewake.ts, ADR 0022).
+ */
+export type CaptureReason = "fired" | "near_miss" | "pre_wake_miss";
+export type AudioOrigin = "device_pcm" | "rtsp_aac_32k";
+
 export type ClipRow = {
   id: string;
   device_id: string;
@@ -18,7 +25,7 @@ export type ClipRow = {
   audio_sha256: string;
   captured_at: string;
   ingested_at: string;
-  capture_reason: "fired" | "near_miss";
+  capture_reason: CaptureReason;
   wake_word: string;
   engine: string;
   score: number | null;
@@ -33,6 +40,12 @@ export type ClipRow = {
   source_meta_json: string;
   /** The collection session it was recorded in (ADR 0020), if any. */
   collection_session_id: string | null;
+  /** A pre-wake miss: the fired clip it was found before. */
+  parent_clip_id: string | null;
+  /** Where the audio came from: the device's clip, or the ring's 32 kbit/s AAC. */
+  audio_origin: AudioOrigin;
+  /** A derived clip: how it was made (prewake.ts), as JSON. */
+  derivation_json: string | null;
 };
 
 export function clipExists(db: Database, deviceId: string, sourceRef: string): boolean {
@@ -64,11 +77,11 @@ export function insertClip(
         `INSERT INTO clips (id, device_id, source_ref, audio_sha256, captured_at, ingested_at,
            capture_reason, wake_word, engine, score, threshold, peak_db, rms_db,
            clipped_samples, clipped_longest_run, duration_ms, sensitivity_json, source_meta_json,
-           collection_session_id)
+           collection_session_id, parent_clip_id, audio_origin, derivation_json)
          VALUES ($id, $device_id, $source_ref, $audio_sha256, $captured_at, $ingested_at,
            $capture_reason, $wake_word, $engine, $score, $threshold, $peak_db, $rms_db,
            $clipped_samples, $clipped_longest_run, $duration_ms, $sensitivity_json, $source_meta_json,
-           $collection_session_id)
+           $collection_session_id, $parent_clip_id, $audio_origin, $derivation_json)
          ON CONFLICT (device_id, source_ref) DO NOTHING`,
       )
       .run(clip);
@@ -78,7 +91,7 @@ export function insertClip(
 
 export interface ClipFilter {
   deviceId?: string;
-  reason?: "fired" | "near_miss";
+  reason?: CaptureReason;
   /** The engine the clip reports, e.g. "vsWakeWord". */
   engine?: string;
   /** Inclusive lower bound on captured_at (ISO). */
@@ -291,26 +304,37 @@ export function clipEngines(db: Database): string[] {
 
 export interface ClipSummary {
   total: number;
-  last24h: { fired: number; nearMiss: number };
+  last24h: { fired: number; nearMiss: number; preWakeMiss: number };
   lastClipAt: string | null;
 }
 
 export function clipSummary(db: Database, since: string): ClipSummary {
   const row = db
     .query<
-      { total: number; fired: number | null; near: number | null; last: string | null },
+      {
+        total: number;
+        fired: number | null;
+        near: number | null;
+        prewake: number | null;
+        last: string | null;
+      },
       [string]
     >(
       `SELECT count(*) AS total,
          sum(captured_at >= ?1 AND capture_reason = 'fired') AS fired,
          sum(captured_at >= ?1 AND capture_reason = 'near_miss') AS near,
+         sum(captured_at >= ?1 AND capture_reason = 'pre_wake_miss') AS prewake,
          max(captured_at) AS last
        FROM clips`,
     )
     .get(since);
   return {
     total: row?.total ?? 0,
-    last24h: { fired: row?.fired ?? 0, nearMiss: row?.near ?? 0 },
+    last24h: {
+      fired: row?.fired ?? 0,
+      nearMiss: row?.near ?? 0,
+      preWakeMiss: row?.prewake ?? 0,
+    },
     lastClipAt: row?.last ?? null,
   };
 }

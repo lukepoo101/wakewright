@@ -3,9 +3,41 @@
 // models. Each verdict is chosen from a hash of the clip's audio, so the
 // same clip always gets the same verdicts, and the fake device's synthetic
 // clips cover every outcome with the default weights: yes, no, uncertain,
-// a yes with a dissenting judge, and not enough evidence.
+// a yes with a dissenting judge, and not enough evidence. It also offers the
+// pre-wake slicer (protocol 4) and "finds" one missed wake word at the end
+// of the last unmasked stretch of each slice job's audio.
 
-export const PROTOCOL = 3;
+export const PROTOCOL = 4;
+export const FAKE_SLICER_VERSION = "fake-slicer+1";
+
+export interface FakeSliceJob {
+  id: string;
+  wakeWord: string;
+  durationMs: number;
+  masks: { startMs: number; endMs: number }[];
+}
+
+/** The slice the fake reports for a job: 3.1 s ending at the last unmasked moment, if any. */
+export function fakeSlices(job: FakeSliceJob) {
+  let end = job.durationMs;
+  for (const m of [...job.masks].sort((a, b) => b.startMs - a.startMs)) {
+    if (m.endMs >= end) end = Math.min(end, m.startMs);
+  }
+  let start = end - 3100;
+  for (const m of job.masks) if (m.endMs > start && m.startMs < end) start = m.endMs;
+  if (end - start < 1000 || start < 0) return [];
+  return [
+    {
+      startMs: start,
+      endMs: end,
+      wordEndMs: end - 250,
+      match: "exact" as const,
+      heard: job.wakeWord.toLowerCase(),
+      gainDb: 0,
+      vadThreshold: 0.5,
+    },
+  ];
+}
 
 export interface FakeSetting {
   key: string;
@@ -362,6 +394,7 @@ export async function runFakeWorker(options: FakeWorkerOptions): Promise<void> {
           protocol: PROTOCOL,
           worker: { name: options.name ?? "fake-worker", version: "fake" },
           types: FAKE_TYPES,
+          capabilities: ["prewake_slicer"],
           max: 8,
           waitSeconds: options.waitSeconds ?? 25,
         }),
@@ -378,9 +411,27 @@ export async function runFakeWorker(options: FakeWorkerOptions): Promise<void> {
       }
       if (lastProblem) log("connected to the parent");
       lastProblem = "";
-      const { jobs } = (await res.json()) as {
+      const { jobs, slices = [] } = (await res.json()) as {
         jobs: { id: string; clipId: string; wakeWord: string; judges: JobJudge[] }[];
+        slices?: FakeSliceJob[];
       };
+      for (const job of slices) {
+        const audio = await fetch(`${base}/prewake/${encodeURIComponent(job.id)}/audio`, {
+          headers,
+          signal,
+        });
+        await audio.body?.cancel();
+        if (!audio.ok) continue;
+        const sent = await fetch(`${base}/prewake/${encodeURIComponent(job.id)}/results`, {
+          method: "POST",
+          headers,
+          signal,
+          body: JSON.stringify({ slicerVersion: FAKE_SLICER_VERSION, slices: fakeSlices(job) }),
+        });
+        await sent.body?.cancel();
+        if (sent.status !== 204) log(`the parent answered ${sent.status} to slices`);
+        else log("sliced pre-wake audio");
+      }
       const failing = new Set<string>();
       for (const job of jobs) {
         const audio = await fetch(`${base}/clips/${encodeURIComponent(job.clipId)}/audio`, {

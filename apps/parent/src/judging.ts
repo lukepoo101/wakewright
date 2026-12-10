@@ -42,6 +42,7 @@ import { getWorker, listWorkers, recordReport, touchWorker } from "./db/workers.
 import type { SettingValue } from "./judge-settings.ts";
 import type { JudgeTypeInfo, Judges } from "./judges.ts";
 import type { Logger } from "./log.ts";
+import type { SliceJob } from "./prewake.ts";
 import { routedTypes, toRecord, type WorkerIdentity, type WorkerRecord } from "./workers.ts";
 
 // Judging: workers claim clips to judge over /api/worker/v1 (api/worker.ts)
@@ -62,14 +63,22 @@ import { routedTypes, toRecord, type WorkerIdentity, type WorkerRecord } from ".
 // - A claim with nothing to do waits (long poll) until a clip is stored, a
 //   judge or lease changes, the wait ends, the worker goes away or the
 //   server stops.
+// - A protocol 4 worker that offers the `prewake_slicer` capability, may run
+//   the `stt` type (the slicer listens with Parakeet) and has no clip to
+//   judge gets pre-wake slice jobs (prewake.ts) instead: they never delay
+//   judging.
 
-/** Wire protocol versions this parent speaks. */
 /**
  * Wire protocol versions this parent speaks. 3 adds the `listening` kind
- * and the `long_text` setting type to what a worker may offer; a protocol 2
- * worker's messages are valid protocol 3, so it is still served.
+ * and the `long_text` setting type to what a worker may offer; 4 adds
+ * capabilities and pre-wake slice jobs. Each is a superset of the one
+ * before, so older workers are still served.
  */
-export const PROTOCOL = { min: 2, max: 3 } as const;
+export const PROTOCOL = { min: 2, max: 4 } as const;
+/** The capability a worker offers to slice pre-wake audio (protocol 4). */
+export const PREWAKE_CAPABILITY = "prewake_slicer";
+/** The judge type a worker must be allowed to run to get slice jobs. */
+export const PREWAKE_TYPE = "stt";
 export const LEASE_MS = 2 * 60_000;
 /** A worker counts as connected while polling, or this long after it was last seen. */
 export const CONNECTED_MS = 2 * 60_000;
@@ -106,6 +115,10 @@ export function retryDelayMs(
 }
 
 export interface ClaimRequest {
+  /** The protocol the worker speaks; 2 when not given. */
+  protocol?: number;
+  /** What else it can do (protocol 4): "prewake_slicer". */
+  capabilities?: readonly string[];
   worker: { name: string; version: string };
   types: AdvertisedType[];
   max: number;
@@ -189,6 +202,13 @@ export interface JudgingOptions {
   judges: Judges;
   now?: () => number;
   leaseMs?: number;
+  /** Pre-wake slice jobs, handed out when there is nothing to judge. */
+  slices?: { take(workerId: string, max: number): SliceJob[] };
+}
+
+export interface Claimed {
+  jobs: Job[];
+  slices: SliceJob[];
 }
 
 export class Judging {
@@ -197,6 +217,7 @@ export class Judging {
   private readonly judges: Judges;
   private readonly now: () => number;
   private readonly leaseMs: number;
+  private slices: JudgingOptions["slices"];
   private readonly waiters = new Set<() => void>();
   /** Claims waiting right now, per worker id. */
   private readonly polling = new Map<string, number>();
@@ -208,6 +229,12 @@ export class Judging {
     this.judges = options.judges;
     this.now = options.now ?? Date.now;
     this.leaseMs = options.leaseMs ?? LEASE_MS;
+    this.slices = options.slices;
+  }
+
+  /** Sets where pre-wake slice jobs come from (prewake.ts). */
+  setSlices(slices: JudgingOptions["slices"]): void {
+    this.slices = slices;
   }
 
   /**
@@ -215,8 +242,13 @@ export class Judging {
    * one when there is nothing to do now. Records what the worker reported
    * and the types it advertised. Ends with no jobs as soon as the worker is
    * deleted or its token replaced; while it is paused it waits and gets none.
+   * With no clip to judge, a slicer worker gets pre-wake slice jobs.
    */
-  async claim(worker: WorkerIdentity, request: ClaimRequest, signal?: AbortSignal): Promise<Job[]> {
+  async claim(
+    worker: WorkerIdentity,
+    request: ClaimRequest,
+    signal?: AbortSignal,
+  ): Promise<Claimed> {
     const { id } = worker;
     const at = this.iso();
     const offered = request.types.map((t) => ({
@@ -233,15 +265,23 @@ export class Judging {
     try {
       for (;;) {
         const row = getWorker(this.db, id);
-        if (!row || row.token_sha256 !== worker.tokenSha256) return [];
-        const leased = this.take(id, request.max, routedTypes(offered, toRecord(row)));
+        if (!row || row.token_sha256 !== worker.tokenSha256) return { jobs: [], slices: [] };
+        const routed = routedTypes(offered, toRecord(row));
+        const leased = this.take(id, request.max, routed);
         if (leased.length > 0) {
           const jobs = await this.withSettings(leased);
           this.log.debug("leased clips", { worker: row.name, jobs: jobs.length });
-          if (jobs.length > 0) return jobs;
+          if (jobs.length > 0) return { jobs, slices: [] };
+        }
+        if (this.slices && slicer(request) && routed.some((t) => t.id === PREWAKE_TYPE)) {
+          const slices = this.slices.take(id, request.max);
+          if (slices.length > 0) {
+            this.log.debug("leased pre-wake slices", { worker: row.name, jobs: slices.length });
+            return { jobs: [], slices };
+          }
         }
         const left = deadline - this.now();
-        if (left <= 0 || this.closed || signal?.aborted) return [];
+        if (left <= 0 || this.closed || signal?.aborted) return { jobs: [], slices: [] };
         // Wake at the deadline, when the next lease expires, or when the
         // first paused judge may run again, whichever comes first.
         const wakes = [left];
@@ -743,6 +783,10 @@ export class Judging {
   private iso(): string {
     return new Date(this.now()).toISOString();
   }
+}
+
+function slicer(request: ClaimRequest): boolean {
+  return (request.protocol ?? 2) >= 4 && (request.capabilities ?? []).includes(PREWAKE_CAPABILITY);
 }
 
 /** Why a judge that counts has not answered a clip. */

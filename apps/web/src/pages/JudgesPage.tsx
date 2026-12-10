@@ -3,7 +3,7 @@ import { Link } from "@tanstack/react-router";
 import { DEFAULT_RULE, type OutcomeRule, type Vote, weigh } from "@wakewright/parent/outcome";
 import { type FormEvent, useEffect, useId, useState } from "react";
 import { call, errorMessage, v1 } from "../api.ts";
-import { useClips } from "../clips.ts";
+import { kindLabel, useClips } from "../clips.ts";
 import { ConfirmDialog } from "../components/ConfirmDialog.tsx";
 import { Dialog } from "../components/Dialog.tsx";
 import { Icon } from "../components/Icon.tsx";
@@ -945,8 +945,7 @@ function TestDialog({ judge, onClose }: { judge: Judge; onClose: () => void }) {
           <option value="">The newest clip it has a model for</option>
           {clips.data?.clips.map((c) => (
             <option key={c.id} value={c.id}>
-              {shortDateTime(c.capturedAt)} · {c.deviceName} ·{" "}
-              {c.kind === "fired" ? "wake word" : "near miss"}
+              {shortDateTime(c.capturedAt)} · {c.deviceName} · {kindLabel(c.kind).toLowerCase()}
             </option>
           ))}
         </select>

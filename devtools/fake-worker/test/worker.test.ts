@@ -1,7 +1,7 @@
 import { expect, test } from "bun:test";
 import { createFakeKiosk } from "@wakewright/fake-kiosk";
 import { testApi } from "../../../apps/parent/test/helpers.ts";
-import { fakeCase, fakeVerdicts, runFakeWorker } from "../src/worker.ts";
+import { fakeCase, fakeSlices, fakeVerdicts, runFakeWorker } from "../src/worker.ts";
 
 const TOKEN = "fake-worker-test-token";
 const DECLARED = [{ name: "fake", token: TOKEN, notes: "", enabled: true, judges: null }];
@@ -54,4 +54,28 @@ test("judges every clip of a served parent through the worker protocol", async (
     await running;
     await server.stop(true);
   }
+});
+
+test("the fake slicer ends its slice at the last unmasked moment", () => {
+  const job = { id: "j", wakeWord: "Alexa", durationMs: 20_000, masks: [] };
+  expect(fakeSlices(job)).toEqual([
+    {
+      startMs: 16_900,
+      endMs: 20_000,
+      wordEndMs: 19_750,
+      match: "exact",
+      heard: "alexa",
+      gainDb: 0,
+      vadThreshold: 0.5,
+    },
+  ]);
+  const masked = {
+    ...job,
+    masks: [
+      { startMs: 15_000, endMs: 20_000 },
+      { startMs: 0, endMs: 13_000 },
+    ],
+  };
+  expect(fakeSlices(masked).map((s) => [s.startMs, s.endMs])).toEqual([[13_000, 15_000]]);
+  expect(fakeSlices({ ...job, masks: [{ startMs: 0, endMs: 19_500 }] })).toEqual([]);
 });

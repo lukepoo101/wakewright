@@ -37,6 +37,9 @@ const Env = z.object({
   // How often each device is polled, and how long one device call may take.
   WAKEWRIGHT__COLLECTOR__INTERVAL_SECONDS: z.coerce.number().min(1).max(3600).default(10),
   WAKEWRIGHT__COLLECTOR__TIMEOUT_SECONDS: z.coerce.number().min(1).max(120).default(10),
+  // The pre-wake slicer (ADR 0022) carves exact matches of the wake word;
+  // `true` also carves near spellings, tagged `fuzzy`.
+  WAKEWRIGHT__PREWAKE__FUZZY_MATCH: z.enum(["true", "false"]).default("false"),
   WAKEWRIGHT__SECRET_KEY: z.string().optional(),
   WAKEWRIGHT__SECRET_KEY_FILE: z.string().min(1).optional(),
   // Declared workers, WAKEWRIGHT__WORKERS__<NAME>__<FIELD>, are read by
@@ -55,6 +58,7 @@ export interface Config {
    */
   auth: { mode: AuthMode };
   collector: { intervalMs: number; timeoutMs: number };
+  prewake: { fuzzyMatch: boolean };
   admin: {
     username: string;
     /** Set when the admin password is managed by configuration. */
@@ -137,6 +141,7 @@ export function loadConfig(env: Record<string, string | undefined> = process.env
       intervalMs: e.WAKEWRIGHT__COLLECTOR__INTERVAL_SECONDS * 1000,
       timeoutMs: e.WAKEWRIGHT__COLLECTOR__TIMEOUT_SECONDS * 1000,
     },
+    prewake: { fuzzyMatch: e.WAKEWRIGHT__PREWAKE__FUZZY_MATCH === "true" },
     admin: { username: e.WAKEWRIGHT__ADMIN__USERNAME, password },
     secretKey: key === undefined ? undefined : parseSecretKey(key, "WAKEWRIGHT__SECRET_KEY"),
     workers,

@@ -54,6 +54,12 @@ describe("implicit retry miss: the rule", () => {
     expect(implicitRetryMiss(no, [retry])).toBe(false);
   });
 
+  test("a pre-wake miss before a fired yes is a possible miss, as a near miss is", () => {
+    const prewake = clip({ id: "pw", kind: "pre_wake_miss", outcome: "no" });
+    expect(implicitRetryMiss(prewake, [retry])).toBe(true);
+    expect(implicitRetryMiss(prewake, [{ ...retry, kind: "pre_wake_miss" }])).toBe(false);
+  });
+
   test("the window is 1 to 8 s after the clip, inclusive, and the wake word must match", () => {
     const after = (ms: number) => [{ ...retry, capturedAt: at(ms) }];
     expect(implicitRetryMiss(near, after(999))).toBe(false);
@@ -118,6 +124,9 @@ describe("implicit retry miss: on clips in the API", () => {
           sensitivity_json: null,
           source_meta_json: "{}",
           collection_session_id: null,
+          parent_clip_id: null,
+          audio_origin: "device_pcm",
+          derivation_json: null,
         },
         { size: 44, mediaType: "audio/wav" },
       );

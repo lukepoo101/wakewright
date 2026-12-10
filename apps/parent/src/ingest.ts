@@ -2,7 +2,7 @@ import type { Database } from "bun:sqlite";
 import type { BlobStore } from "./blobs.ts";
 import { type SettingsSnapshot, settingsForClip } from "./clip-settings.ts";
 import { longestFullScaleRun } from "./clipping.ts";
-import { clipExists, insertClip } from "./db/clips.ts";
+import { type ClipRow, clipExists, getClipRow, insertClip } from "./db/clips.ts";
 import { insidePause, openPause } from "./db/collection.ts";
 import { boostedDevices, type SessionRow, sessionAt, sessionBetween } from "./db/sessions.ts";
 import {
@@ -42,6 +42,9 @@ import { checkClipWav, WavError } from "./wav.ts";
 //   each kind. A clip recorded in a session is tagged with it and carries
 //   the boosted settings the session confirmed; no clip gets settings read
 //   on the other side of a session's change.
+// - Once a poll has stored all its clips, the fired ones are handed to the
+//   pre-wake slicer (`onFired`, prewake.ts), so every clip that poll found
+//   is already there to be masked.
 
 const MAX_BACKOFF_MS = 5 * 60_000;
 /** How often to re-read a device's settings and health. */
@@ -64,6 +67,8 @@ export interface CollectorOptions {
   now?: () => number;
   /** Called after a poll stores new clips (judging wakes waiting workers). */
   onStored?: () => void;
+  /** Called after a poll stores new clips with the fired ones, oldest first. */
+  onFired?: (clips: ClipRow[]) => void;
 }
 
 export interface PollOutcome {
@@ -81,6 +86,7 @@ export class Collector {
   private readonly intervalMs: number;
   private readonly now: () => number;
   private readonly onStored: () => void;
+  private readonly onFired: (clips: ClipRow[]) => void;
   private timer: ReturnType<typeof setTimeout> | undefined;
   private stopped = true;
   private readonly inFlight = new Map<string, Promise<PollOutcome>>();
@@ -96,6 +102,7 @@ export class Collector {
     this.intervalMs = options.intervalMs;
     this.now = options.now ?? Date.now;
     this.onStored = options.onStored ?? (() => {});
+    this.onFired = options.onFired ?? (() => {});
   }
 
   start(): void {
@@ -170,6 +177,7 @@ export class Collector {
     const iso = () => new Date(this.now()).toISOString();
     let stored = 0;
     let discarded = 0;
+    const fired: ClipRow[] = [];
     try {
       const connection = await this.connection(device);
       let reported = parseReported(device.reported_json);
@@ -215,8 +223,18 @@ export class Collector {
             : sessionBetween(this.db, device.id, entry.capturedAt, readIso)
               ? null
               : settingsForClip(entry, reported, readAt);
-          if (await this.store(device, connection, entry, settings, iso(), session?.id ?? null)) {
+          const id = await this.store(
+            device,
+            connection,
+            entry,
+            settings,
+            iso(),
+            session?.id ?? null,
+          );
+          if (id !== null) {
             stored++;
+            const row = entry.reason === "fired" ? getClipRow(this.db, id) : null;
+            if (row) fired.push(row);
           }
         } catch (error) {
           // A problem with this one clip must not hold up the others; a
@@ -244,6 +262,10 @@ export class Collector {
         log.info("stored clips", { stored });
         this.onStored();
       }
+      if (fired.length > 0) {
+        fired.sort((a, b) => a.captured_at.localeCompare(b.captured_at));
+        this.onFired(fired);
+      }
       if (discarded > 0) log.debug("skipped clips captured while paused", { discarded });
       return { stored, discarded };
     } catch (error) {
@@ -269,14 +291,15 @@ export class Collector {
     settings: SettingsSnapshot | null,
     ingestedAt: string,
     sessionId: string | null,
-  ): Promise<boolean> {
+  ): Promise<string | null> {
     const audio = await connection.fetchAudio(entry);
     const wav = checkClipWav(audio);
     const blob = await this.blobs.put(audio);
-    return insertClip(
+    const id = Bun.randomUUIDv7();
+    const inserted = insertClip(
       this.db,
       {
-        id: Bun.randomUUIDv7(),
+        id,
         device_id: device.id,
         source_ref: entry.ref,
         audio_sha256: blob.sha256,
@@ -295,9 +318,13 @@ export class Collector {
         sensitivity_json: settings === null ? null : JSON.stringify(settings),
         source_meta_json: JSON.stringify(entry.meta),
         collection_session_id: sessionId,
+        parent_clip_id: null,
+        audio_origin: "device_pcm",
+        derivation_json: null,
       },
       { size: blob.size, mediaType: "audio/wav" },
     );
+    return inserted ? id : null;
   }
 
   // One cached connection (and so one device login) per device, rebuilt

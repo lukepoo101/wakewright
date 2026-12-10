@@ -14,6 +14,7 @@ import { Collector } from "./ingest.ts";
 import { Judges } from "./judges.ts";
 import { Judging } from "./judging.ts";
 import { RtspManager } from "./kiosk/rtsp-manager.ts";
+import { Prewake } from "./prewake.ts";
 import { openPause } from "./db/collection.ts";
 import { CollectionSessions } from "./sessions.ts";
 import type { Logger } from "./log.ts";
@@ -67,6 +68,27 @@ export async function boot(config: Config, log: Logger): Promise<Booted> {
   const judging = new Judging({ db, log, judges });
   const workers = new Workers({ db, log, onChange: () => judging.notify() });
   workers.applyDeclared(config.workers);
+
+  // The pre-wake rings: RTSPS audio held in RAM only (ADR 0022), and the
+  // slicer's jobs, also only in RAM.
+  const rtsp = new RtspManager({
+    db,
+    devices,
+    log: log.child({ component: "rtsp" }),
+    paused: () => openPause(db) !== null,
+  });
+  const prewake = new Prewake({
+    db,
+    blobs,
+    rings: rtsp,
+    log,
+    fuzzy: config.prewake.fuzzyMatch,
+    onStored: () => judging.notify(),
+    onQueued: () => judging.notify(),
+  });
+  rtsp.onFeedStopped((deviceId) => prewake.dropDevice(deviceId));
+  judging.setSlices(prewake);
+
   const collector = new Collector({
     db,
     blobs,
@@ -74,6 +96,7 @@ export async function boot(config: Config, log: Logger): Promise<Booted> {
     log,
     intervalMs: config.collector.intervalMs,
     onStored: () => judging.notify(),
+    onFired: (clips) => prewake.handleFired(clips),
   });
 
   const sessions = new CollectionSessions({
@@ -82,14 +105,6 @@ export async function boot(config: Config, log: Logger): Promise<Booted> {
     log,
     paused: () => openPause(db) !== null,
     onChange: (deviceId) => collector.wake(deviceId),
-  });
-
-  // The pre-wake rings: RTSPS audio held in RAM only (ADR 0022).
-  const rtsp = new RtspManager({
-    db,
-    devices,
-    log: log.child({ component: "rtsp" }),
-    paused: () => openPause(db) !== null,
   });
 
   const api = createApi({
@@ -102,6 +117,7 @@ export async function boot(config: Config, log: Logger): Promise<Booted> {
     workers,
     sessions,
     rtsp,
+    prewake,
     blobs,
     intervalMs: config.collector.intervalMs,
     publicUrl: config.server.publicUrl,
@@ -135,6 +151,7 @@ export async function boot(config: Config, log: Logger): Promise<Booted> {
     drain: () => judging.close(),
     async stop() {
       rtsp.stop();
+      prewake.stop();
       judging.close();
       backups.stop();
       await sessions.stop();

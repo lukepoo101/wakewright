@@ -11,7 +11,7 @@ export type Clip = InferResponseType<(typeof v1.clips)[":id"]["$get"], 200>["cli
 /** Search parameters of the Clips and Clip screens. Dates are local YYYY-MM-DD. */
 export interface ClipSearch {
   device?: string;
-  kind?: "fired" | "near_miss";
+  kind?: Clip["kind"];
   engine?: string;
   from?: string;
   to?: string;
@@ -29,7 +29,10 @@ export function parseClipSearch(raw: Record<string, unknown>): ClipSearch {
   const page = Number(raw.page);
   return {
     device: typeof raw.device === "string" && raw.device ? raw.device : undefined,
-    kind: raw.kind === "fired" || raw.kind === "near_miss" ? raw.kind : undefined,
+    kind:
+      raw.kind === "fired" || raw.kind === "near_miss" || raw.kind === "pre_wake_miss"
+        ? raw.kind
+        : undefined,
     engine: typeof raw.engine === "string" && raw.engine ? raw.engine : undefined,
     from: date(raw.from),
     to: date(raw.to),
@@ -106,5 +109,10 @@ export function audioUrl(id: string, download = false): string {
 }
 
 export function kindLabel(kind: Clip["kind"]): string {
-  return kind === "fired" ? "Wake word" : "Near miss";
+  return { fired: "Wake word", near_miss: "Near miss", pre_wake_miss: "Pre-wake miss" }[kind];
+}
+
+/** Where a clip's audio came from, in words. */
+export function originLabel(origin: Clip["audioOrigin"]): string {
+  return origin === "rtsp_aac_32k" ? "RTSP 32k AAC" : "The device's own recording";
 }

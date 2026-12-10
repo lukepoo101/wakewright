@@ -36,6 +36,14 @@
   border-radius: 50%;
 }
 
+.prewake {
+  color: var(--color-prewake);
+}
+
+.prewake .chipMark {
+  transform: rotate(45deg) scale(0.85);
+}
+
 .clipped {
   color: var(--color-warn);
 }

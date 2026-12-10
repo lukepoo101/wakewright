@@ -24,7 +24,7 @@ import { type ApiEnv, errorContent, newApi } from "./common.ts";
 // neighbours, its audio (with Range support, for seeking) and a summary
 // for the home screen. /api/v1/clips.
 
-const Kind = z.enum(["fired", "near_miss"]);
+const Kind = z.enum(["fired", "near_miss", "pre_wake_miss"]);
 const Outcome = z.enum(["yes", "no", "uncertain", "not_enough", "waiting"]);
 const Settled = z.enum(["yes", "no", "uncertain", "not_enough"]);
 const Mismatch = z.enum(["false_wake", "missed_wake"]);
@@ -33,7 +33,8 @@ const Mismatch = z.enum(["false_wake", "missed_wake"]);
  * What the judges said, weighted (ADR 0019, src/outcome.ts): each counted
  * judge's latest yes or no times its weight. mismatch is set when the
  * outcome is against the device (it fired but the outcome is no: a likely
- * false wake; a near miss the outcome says yes to: a likely missed wake word).
+ * false wake; a near miss or pre-wake miss the outcome says yes to: a likely
+ * missed wake word).
  */
 const ClipJudging = z
   .object({
@@ -113,7 +114,32 @@ const Clip = z
     deviceRemoved: z.boolean(),
     capturedAt: z.string(),
     ingestedAt: z.string(),
+    /**
+     * fired, near_miss: saved by the device. pre_wake_miss: carved by the
+     * pre-wake slicer from the seconds before a fired clip (ADR 0022).
+     */
     kind: Kind,
+    /** A pre-wake miss: the fired clip it was found before. */
+    parentClipId: z.string().nullable(),
+    /** device_pcm: the device's own clip; rtsp_aac_32k: decoded from the camera stream's AAC. */
+    audioOrigin: z.enum(["device_pcm", "rtsp_aac_32k"]),
+    /**
+     * How a pre-wake miss was found: the slicer's version, exact or fuzzy
+     * match, what Parakeet heard and how well the fired clip aligned.
+     */
+    derivation: z
+      .object({
+        slicerVersion: z.string(),
+        match: z.enum(["exact", "fuzzy"]),
+        heard: z.string(),
+        gainDb: z.number(),
+        alignmentCorr: z.number(),
+        alignmentPeakRatio: z.number(),
+        /** Where the slice starts and the word ends, in ms from the fired wake word. */
+        offsetMs: z.number(),
+        wordEndMs: z.number(),
+      })
+      .nullable(),
     wakeWord: z.string(),
     engine: z.string(),
     score: z.number().nullable(),
@@ -166,7 +192,7 @@ const Clip = z
     judging: ClipJudging,
     /**
      * A likely missed wake word, from what happened next (src/retry.ts): a
-     * near miss or uncertain clip followed 1 to 8 s later, on the same device
+     * near miss, pre-wake miss or uncertain clip followed 1 to 8 s later, on the same device
      * and wake word, by a fired clip the judges say yes to.
      */
     implicitRetryMiss: z.boolean(),
@@ -233,7 +259,11 @@ const routes = {
           "application/json": {
             schema: z.object({
               total: z.number().int(),
-              last24h: z.object({ fired: z.number().int(), nearMiss: z.number().int() }),
+              last24h: z.object({
+                fired: z.number().int(),
+                nearMiss: z.number().int(),
+                preWakeMiss: z.number().int(),
+              }),
               lastClipAt: z.string().nullable(),
             }),
           },
@@ -496,6 +526,22 @@ export function parseRange(
   return [start, end];
 }
 
+function derivation(json: string | null): z.infer<typeof Clip>["derivation"] {
+  if (json === null) return null;
+  const d = JSON.parse(json) as Record<string, unknown>;
+  const num = (v: unknown) => (typeof v === "number" ? v : 0);
+  return {
+    slicerVersion: String(d.slicerVersion ?? ""),
+    match: d.match === "fuzzy" ? "fuzzy" : "exact",
+    heard: String(d.heard ?? ""),
+    gainDb: num(d.gainDb),
+    alignmentCorr: num(d.alignmentCorr),
+    alignmentPeakRatio: num(d.alignmentPeakRatio),
+    offsetMs: num(d.offsetMs),
+    wordEndMs: num(d.wordEndMs),
+  };
+}
+
 function retryClip(row: ClipListRow): RetryClip {
   return {
     id: row.id,
@@ -527,6 +573,9 @@ function toClip(row: ClipListRow, retries: readonly RetryClip[]): z.infer<typeof
     capturedAt: row.captured_at,
     ingestedAt: row.ingested_at,
     kind: row.capture_reason,
+    parentClipId: row.parent_clip_id,
+    audioOrigin: row.audio_origin,
+    derivation: derivation(row.derivation_json),
     wakeWord: row.wake_word,
     engine: row.engine,
     score: row.score,
