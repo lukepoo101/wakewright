@@ -11,6 +11,7 @@ import m0004 from "./migrations/0004_managed_workers.sql" with { type: "text" };
 import m0005 from "./migrations/0005_judge_instances.sql" with { type: "text" };
 import m0006 from "./migrations/0006_collection_sessions.sql" with { type: "text" };
 import m0007 from "./migrations/0007_listening_judges.sql" with { type: "text" };
+import m0008 from "./migrations/0008_rtsp_prewake.sql" with { type: "text" };
 
 export interface Migration {
   version: number;
@@ -26,6 +27,7 @@ export const migrations: readonly Migration[] = [
   { version: 5, name: "0005_judge_instances", sql: m0005 },
   { version: 6, name: "0006_collection_sessions", sql: m0006 },
   { version: 7, name: "0007_listening_judges", sql: m0007 },
+  { version: 8, name: "0008_rtsp_prewake", sql: m0008 },
 ];
 
 export interface MigrateResult {

@@ -75,6 +75,17 @@ parent weighs their votes into an outcome per clip.
   parent), on pause and at start-up after a crash, retried with backoff
   until a read of the device matches
   ([ADR 0020](adr/0020-collection-sessions.md)).
+- **Pre-wake ring** (`kiosk/rtsp-*.ts`): opt-in per device. The parent
+  keeps an audio-only RTSPS connection to the tablet's camera stream:
+  - TLS with a pinned certificate or a trusted CA;
+  - Digest without `qop`;
+  - GET_PARAMETER keepalive.
+
+  It holds the last (pre-roll + 20) seconds of AAC in a RAM ring, split
+  into contiguous RTP runs. `rtsp-manager.ts` closes it and zeroes it on
+  pause, turn-off, removal and shutdown. Nothing is stored
+  ([ADR 0022](adr/0022-rtsp-prewake-ring.md)).
+
 - **Clips**: `/api/v1/clips` lists clips newest first with filters (device,
   kind, engine, time, collection session) and paging; one clip comes with its newer and older neighbours
   under the same filter, and its audio is served with `Range`, `ETag` and a
@@ -182,7 +193,8 @@ apps/parent/          @wakewright/parent: the server
   src/api/            one file per API area, mounted in api/index.ts (exports AppType)
   src/db/             db.ts (connection), migrate.ts (runner + list), migrations/NNNN_*.sql
   src/kiosk/          Kiosk Satellite: client.ts, source.ts (the adapter), shapes.ts (zod shapes),
-                      collection-mode.ts (what a collection session changes)
+                      collection-mode.ts (what a collection session changes),
+                      rtsp-wire.ts, rtsp-client.ts, rtsp-ring.ts, rtsp-manager.ts (pre-wake ring)
   test/               bun test: unit and in-process integration tests
 apps/web/             @wakewright/web: the SPA
   index.html  src/{main.tsx,router.tsx,api.ts,tokens.css}
@@ -251,7 +263,7 @@ Architecture decisions are recorded in [adr/](adr/):
 - 0005 [SQLite with plain SQL and numbered migrations](adr/0005-sqlite-and-migrations.md)
 - 0006 [Tooling: Bun, Biome for lint, mise tasks](adr/0006-tooling.md)
 - 0007 [No telemetry](adr/0007-no-telemetry.md)
-- 0008 [Read-only device access](adr/0008-read-only-device-access.md), amended by 0020
+- 0008 [Read-only device access](adr/0008-read-only-device-access.md), amended by 0020 and 0022
 - 0009 [CI checks, fork safety and speed](adr/0009-ci-checks-and-fork-safety.md)
 - 0010 [Releases, changelog and published images](adr/0010-releases-changelog-and-images.md)
 - 0011 [Collecting clips: a Source interface and an idempotent poller](adr/0011-collecting-clips.md)
@@ -259,9 +271,10 @@ Architecture decisions are recorded in [adr/](adr/):
 - 0013 [One local admin account with server-side sessions](adr/0013-admin-account-and-sessions.md)
 - 0014 [The device settings a clip was recorded under](adr/0014-device-settings-of-a-clip.md)
 - 0015 [Sign-in can be turned off for an authenticating proxy](adr/0015-sign-in-off-behind-a-proxy.md)
-- 0016 [Judging: a derived queue with leases, a shared token, unweighted agreement](adr/0016-judging-queue-and-agreement.md)
+- 0016 [Judging: a derived queue with leases, a shared token, unweighted agreement](adr/0016-judging-queue-and-agreement.md), amended by 0022
 - 0017 [The worker: Python with uv, three downloaded judges, a second image](adr/0017-the-worker.md)
 - 0018 [Workers as records with their own tokens, created in the UI or declared](adr/0018-workers-with-their-own-tokens.md)
 - 0019 [Configurable, weighted judges: types in the worker, instances in the parent](adr/0019-configurable-weighted-judges.md), amended by 0021
 - 0020 [Collection sessions: the one write to a device](adr/0020-collection-sessions.md)
 - 0021 [Listening judges: asking an audio model about the wake word](adr/0021-listening-judges.md)
+- 0022 [The pre-wake ring: RTSPS audio held in RAM](adr/0022-rtsp-prewake-ring.md)

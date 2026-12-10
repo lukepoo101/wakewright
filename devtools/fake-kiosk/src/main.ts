@@ -1,18 +1,23 @@
 #!/usr/bin/env bun
 import { parseArgs } from "node:util";
+import { createFakeRtsp } from "./rtsp.ts";
 import { createFakeKiosk } from "./server.ts";
+import { makeCertificate } from "./tls.ts";
 
 // Usage: bun devtools/fake-kiosk/src/main.ts [--port 23241] [--host 127.0.0.1]
 //   [--name kitchen] [--password dev] [--every 60] [--initial 6] [--seed 1]
 //   [--diagnostics off] [--engine vsWakeWord|microWakeWord]
 //   [--wake-words alexa,alexa] [--history microWakeWord:8:10]
-//   [--fleet leader|follows:NAME]
+//   [--fleet leader|follows:NAME] [--rtsp-port 28554]
 //
 // --wake-words lists the wake word slots (a real device may repeat one).
 // --history ENGINE:COUNT:DAYS starts with COUNT older clips from another
 // engine, the newest DAYS days old, as a device handing over its history.
 // --every N makes the device "hear" a clip every N seconds (every third a
 // near miss), so new clips keep arriving and the buffer rolls over.
+// --rtsp-port N also serves the camera stream over RTSPS (username `dev`,
+// the device password) with a fresh self-signed certificate, sending
+// generated audio in real time, for the pre-wake ring.
 const { values } = parseArgs({
   options: {
     port: { type: "string", default: "23241" },
@@ -27,6 +32,7 @@ const { values } = parseArgs({
     "wake-words": { type: "string" },
     history: { type: "string" },
     fleet: { type: "string" },
+    "rtsp-port": { type: "string" },
   },
 });
 
@@ -71,5 +77,20 @@ if (values.every) {
       console.log(`heard ${entry.nearMiss ? "a near miss" : "a wake word"} (${entry.id})`);
     },
     Number(values.every) * 1000,
+  );
+}
+
+if (values["rtsp-port"]) {
+  const cert = await makeCertificate({ names: [values.host, "localhost"] });
+  const rtsp = createFakeRtsp({
+    tls: cert,
+    username: "dev",
+    password: values.password,
+    realtime: true,
+  });
+  const port = await rtsp.listen(Number(values["rtsp-port"]), values.host);
+  console.log(
+    `RTSPS camera stream on rtsps://${values.host}:${port}/camera (username dev), ` +
+      `certificate SHA-256 ${cert.fingerprintSha256}`,
   );
 }

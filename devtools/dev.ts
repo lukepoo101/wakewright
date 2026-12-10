@@ -4,6 +4,8 @@
 // prefixed logs. The kitchen runs vsWakeWord with the same wake word in both
 // slots, and hands over older clips its earlier microWakeWord recorded; the
 // lounge runs microWakeWord. So both score scales show, side by side. The
+// kitchen also serves its camera stream over RTSPS on port 28554 (username
+// `dev`, a new self-signed certificate each run) for the pre-wake ring. The
 // fake worker is the declared worker "dev-worker", as a deployment would
 // set one; its verdicts cover every outcome. Ctrl-C stops all.
 import { join } from "node:path";
@@ -30,6 +32,7 @@ const processes = [
       "devtools/fake-kiosk/src/main.ts",
       ...["--port", "23241", "--name", "Kitchen counter tablet", "--seed", "1", "--every", "45"],
       ...["--wake-words", "alexa,alexa", "--history", "microWakeWord:4:10"],
+      ...["--rtsp-port", "28554"],
     ],
   },
   {

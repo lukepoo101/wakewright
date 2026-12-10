@@ -13,6 +13,7 @@ import { Devices } from "./devices.ts";
 import { Collector } from "./ingest.ts";
 import { Judges } from "./judges.ts";
 import { Judging } from "./judging.ts";
+import { RtspManager } from "./kiosk/rtsp-manager.ts";
 import { openPause } from "./db/collection.ts";
 import { CollectionSessions } from "./sessions.ts";
 import type { Logger } from "./log.ts";
@@ -33,7 +34,7 @@ export interface Booted {
 // Start-up shared by the production entry (main.ts) and the development
 // entry (dev.ts): open and migrate the database, apply the auth mode, the
 // configured admin account and the declared workers, build the API, then
-// start the collector and the nightly backup.
+// start the collector, the pre-wake rings and the nightly backup.
 export async function boot(config: Config, log: Logger): Promise<Booted> {
   const { dataDir } = config.storage;
   const db = openDatabase(config.storage.dbPath);
@@ -83,6 +84,14 @@ export async function boot(config: Config, log: Logger): Promise<Booted> {
     onChange: (deviceId) => collector.wake(deviceId),
   });
 
+  // The pre-wake rings: RTSPS audio held in RAM only (ADR 0022).
+  const rtsp = new RtspManager({
+    db,
+    devices,
+    log: log.child({ component: "rtsp" }),
+    paused: () => openPause(db) !== null,
+  });
+
   const api = createApi({
     db,
     auth,
@@ -92,6 +101,7 @@ export async function boot(config: Config, log: Logger): Promise<Booted> {
     judges,
     workers,
     sessions,
+    rtsp,
     blobs,
     intervalMs: config.collector.intervalMs,
     publicUrl: config.server.publicUrl,
@@ -100,6 +110,7 @@ export async function boot(config: Config, log: Logger): Promise<Booted> {
   // Sessions first: one left open by the last run is restored at once.
   sessions.start();
   collector.start();
+  rtsp.start();
   const backups = Bun.cron("30 3 * * *", () => {
     try {
       const path = backupDatabase(db, join(dataDir, "backups"));
@@ -123,6 +134,7 @@ export async function boot(config: Config, log: Logger): Promise<Booted> {
     judging,
     drain: () => judging.close(),
     async stop() {
+      rtsp.stop();
       judging.close();
       backups.stop();
       await sessions.stop();

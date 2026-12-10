@@ -7,6 +7,7 @@ import type { Devices } from "../devices.ts";
 import type { Collector } from "../ingest.ts";
 import type { Judges } from "../judges.ts";
 import type { Judging } from "../judging.ts";
+import type { RtspManager } from "../kiosk/rtsp-manager.ts";
 import { version } from "../version.ts";
 import type { CollectionSessions } from "../sessions.ts";
 import { clipRoutes } from "./clips.ts";
@@ -31,6 +32,8 @@ export interface ApiDeps {
   judges: Judges;
   workers: Workers;
   sessions: CollectionSessions;
+  /** The pre-wake rings (ADR 0022). */
+  rtsp: RtspManager;
   /** The collector's poll interval, shown in the UI. */
   intervalMs: number;
   /** The configured public address, if any (WAKEWRIGHT__SERVER__PUBLIC_URL). */

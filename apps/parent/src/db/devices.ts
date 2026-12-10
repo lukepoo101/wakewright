@@ -21,6 +21,13 @@ export interface DeviceRow {
   created_at: string;
   updated_at: string;
   removed_at: string | null;
+  // The pre-wake ring's RTSPS settings (ADR 0022); off by default.
+  rtsp_enabled: 0 | 1;
+  rtsp_port: number | null;
+  rtsp_username: string | null;
+  rtsp_secret_id: string | null;
+  rtsp_pre_roll_seconds: number | null;
+  rtsp_tls_sha256: string | null;
 }
 
 export interface DeviceWithCounts extends DeviceRow {
@@ -90,11 +97,58 @@ export function updateDevice(
   ).run(id, d.name, d.configJson, d.secretId, d.at, d.reset ? 1 : 0);
 }
 
-/** Removes a device from collection; its clips stay. */
+/** Removes a device from collection, forgetting its passwords; its clips stay. */
 export function removeDevice(db: Database, id: string, at: string): void {
   db.query(
-    "UPDATE devices SET removed_at = ?2, secret_id = NULL, updated_at = ?2 WHERE id = ?1",
+    `UPDATE devices SET removed_at = ?2, secret_id = NULL, updated_at = ?2,
+       rtsp_enabled = 0, rtsp_secret_id = NULL
+     WHERE id = ?1`,
   ).run(id, at);
+}
+
+export interface RtspColumns {
+  enabled: boolean;
+  port: number;
+  username: string;
+  preRollSeconds: number;
+  tlsSha256: string | null;
+  /** A new password's secret; null keeps the stored one. */
+  secretId: string | null;
+}
+
+/** Saves the pre-wake ring settings, or forgets them (and the password) with null. */
+export function setDeviceRtsp(db: Database, id: string, rtsp: RtspColumns | null, at: string) {
+  if (rtsp === null) {
+    db.query(
+      `UPDATE devices SET rtsp_enabled = 0, rtsp_port = NULL, rtsp_username = NULL,
+         rtsp_secret_id = NULL, rtsp_pre_roll_seconds = NULL, rtsp_tls_sha256 = NULL,
+         updated_at = ?2
+       WHERE id = ?1`,
+    ).run(id, at);
+    return;
+  }
+  db.query(
+    `UPDATE devices SET rtsp_enabled = ?2, rtsp_port = ?3, rtsp_username = ?4,
+       rtsp_secret_id = coalesce(?5, rtsp_secret_id), rtsp_pre_roll_seconds = ?6,
+       rtsp_tls_sha256 = ?7, updated_at = ?8
+     WHERE id = ?1`,
+  ).run(
+    id,
+    rtsp.enabled ? 1 : 0,
+    rtsp.port,
+    rtsp.username,
+    rtsp.secretId,
+    rtsp.preRollSeconds,
+    rtsp.tlsSha256,
+    at,
+  );
+}
+
+/** Devices with the pre-wake ring turned on. */
+export function rtspDevices(db: Database): DeviceRow[] {
+  return db
+    .query<DeviceRow, []>("SELECT * FROM devices WHERE rtsp_enabled = 1 AND removed_at IS NULL")
+    .all();
 }
 
 export function recordPollSuccess(
@@ -155,10 +209,14 @@ export function getSecret(db: Database, id: string): Uint8Array | null {
   return row ? new Uint8Array(row.ciphertext) : null;
 }
 
-/** Deletes device passwords no device refers to any more. */
+/** Deletes device and RTSP passwords no device refers to any more. */
 export function deleteUnusedSecrets(db: Database): void {
   db.run(
     `DELETE FROM secrets WHERE kind = 'device_password'
        AND id NOT IN (SELECT secret_id FROM devices WHERE secret_id IS NOT NULL)`,
+  );
+  db.run(
+    `DELETE FROM secrets WHERE kind = 'rtsp_password'
+       AND id NOT IN (SELECT rtsp_secret_id FROM devices WHERE rtsp_secret_id IS NOT NULL)`,
   );
 }

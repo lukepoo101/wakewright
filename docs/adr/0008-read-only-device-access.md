@@ -1,6 +1,7 @@
 # 0008 Read-only device access
 
-- Status: accepted, amended by [0020](0020-collection-sessions.md)
+- Status: accepted, amended by [0020](0020-collection-sessions.md) and
+  [0022](0022-rtsp-prewake-ring.md)
 - Date: 2026-11-17
 
 ## Context
@@ -20,6 +21,11 @@ an accidental write.
 Amended by [0020](0020-collection-sessions.md): a collection session the
 user starts may change the wake word engine, sensitivity and fine-tune for
 a time limit, and always puts them back and confirms them.
+
+Amended by [0022](0022-rtsp-prewake-ring.md): with the pre-wake ring
+turned on, Wakewright also reads a device's camera stream (audio only,
+over RTSPS). That is a read, but while it is connected the tablet keeps
+its camera running.
 
 ## Consequences
 

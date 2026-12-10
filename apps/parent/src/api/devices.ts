@@ -9,9 +9,16 @@ import {
   getDevice,
   listDevices,
 } from "../db/devices.ts";
-import { type Devices, describeError } from "../devices.ts";
+import { type Devices, describeError, type RtspSettingsInput } from "../devices.ts";
 import type { Collector } from "../ingest.ts";
 import { openSessionFor } from "../db/sessions.ts";
+import { normaliseFingerprint, RtspError } from "../kiosk/rtsp-client.ts";
+import {
+  hostOf,
+  RTSP_DEFAULT_PORT,
+  RTSP_DEFAULT_PRE_ROLL_SECONDS,
+  type RtspManager,
+} from "../kiosk/rtsp-manager.ts";
 import { KioskConfig, kioskSource } from "../kiosk/source.ts";
 import type { CollectionSessions } from "../sessions.ts";
 import type { ReportedState } from "../source.ts";
@@ -19,7 +26,7 @@ import { type ApiEnv, errorContent, newApi } from "./common.ts";
 
 // Devices (add, edit, remove, test, status) and the collection pause:
 // /api/v1/devices and /api/v1/collection. Device passwords go in and are
-// never sent back.
+// never sent back; nor are the pre-wake ring's RTSP passwords (ADR 0022).
 
 const Reported = z
   .object({
@@ -36,6 +43,27 @@ const Reported = z
   .openapi("ReportedState");
 
 const ProblemBody = z.object({ code: z.string(), message: z.string() }).openapi("Problem");
+
+const RtspSettings = z
+  .object({
+    enabled: z.boolean(),
+    port: z.number().int(),
+    username: z.string(),
+    /** A password is stored; it is never returned. */
+    passwordSet: z.boolean(),
+    preRollSeconds: z.number().int(),
+    tlsFingerprintSha256: z.string().nullable(),
+  })
+  .openapi("RtspSettings");
+
+const RtspStatus = z
+  .object({
+    state: z.enum(["off", "connecting", "connected", "paused", "error"]),
+    bufferedSeconds: z.number(),
+    lastError: ProblemBody.nullable(),
+    connectedSince: z.string().nullable(),
+  })
+  .openapi("RtspStatus");
 
 const Device = z
   .object({
@@ -66,12 +94,56 @@ const Device = z
         endsAt: z.string().nullable(),
       })
       .nullable(),
+    /** The pre-wake ring's settings (ADR 0022); null when never set. */
+    rtsp: RtspSettings.nullable(),
+    rtspStatus: RtspStatus,
   })
   .openapi("Device");
 
 const Name = z.string().trim().min(1, "Give the device a name.").max(64);
 const Password = z.string().min(1, "Enter the device's admin password.").max(256);
 const BaseUrl = KioskConfig.shape.baseUrl;
+
+const RtspPort = z.number().int().min(1).max(65535);
+// The username goes into a quoted Digest header field.
+const RtspUsername = z
+  .string()
+  .trim()
+  .max(128)
+  .regex(
+    /^[^"\\\p{Cc}]*$/u,
+    "The username cannot contain quotes, backslashes or control characters.",
+  );
+const RtspPassword = z
+  .string()
+  .min(1, "Enter the RTSP password.")
+  .max(256)
+  .openapi({ writeOnly: true });
+const Fingerprint = z.string().transform((value, ctx) => {
+  const hex = normaliseFingerprint(value);
+  if (hex === null) {
+    ctx.addIssue({ code: "custom", message: "A SHA-256 fingerprint is 64 hexadecimal digits." });
+    return z.NEVER;
+  }
+  return hex;
+});
+
+const RtspInput = z
+  .object({
+    enabled: z.boolean(),
+    port: RtspPort.default(RTSP_DEFAULT_PORT),
+    username: RtspUsername.default(""),
+    /** Leave out to keep the stored password. Never returned. */
+    password: RtspPassword.optional(),
+    preRollSeconds: z.number().int().min(10).max(60).default(RTSP_DEFAULT_PRE_ROLL_SECONDS),
+    /** The pinned SHA-256 of the device's certificate; null to require a trusted CA. */
+    tlsFingerprintSha256: Fingerprint.nullable().default(null),
+  })
+  .refine((r) => !r.enabled || r.username.length > 0, {
+    message: "Enter the RTSP username.",
+    path: ["username"],
+  })
+  .openapi("RtspSettingsInput");
 
 const NewDevice = z
   .object({
@@ -80,6 +152,7 @@ const NewDevice = z
     password: Password,
     /** Save even if the device cannot be reached now. A wrong password is never saved. */
     skipTest: z.boolean().optional(),
+    rtsp: RtspInput.optional(),
   })
   .openapi("NewDevice");
 
@@ -90,6 +163,8 @@ const DeviceChange = z
     /** Leave out to keep the stored password. */
     password: Password.optional(),
     skipTest: z.boolean().optional(),
+    /** Leave out to keep the settings; null forgets them and the RTSP password. */
+    rtsp: RtspInput.nullable().optional(),
   })
   .openapi("DeviceChange");
 
@@ -108,6 +183,41 @@ const TestResult = z
     z.object({ ok: z.literal(false), error: ProblemBody }),
   ])
   .openapi("TestResult");
+
+const RtspTestRequest = z
+  .object({
+    baseUrl: BaseUrl,
+    port: RtspPort.default(RTSP_DEFAULT_PORT),
+    username: RtspUsername.pipe(z.string().min(1, "Enter the RTSP username.")),
+    password: RtspPassword.optional(),
+    /** With no password: this device's stored RTSP password, at its stored address only. */
+    deviceId: z.string().optional(),
+    tlsFingerprintSha256: Fingerprint.nullable().default(null),
+  })
+  .openapi("RtspTestRequest");
+
+const RtspTestResult = z
+  .discriminatedUnion("ok", [
+    z.object({
+      ok: z.literal(true),
+      fingerprintSha256: z.string(),
+      /** ca: a trusted certificate authority vouched for it; pinned: it matched the pin. */
+      trust: z.enum(["ca", "pinned"]),
+      audio: z.object({
+        codec: z.string(),
+        sampleRate: z.number().int(),
+        channels: z.number().int(),
+        config: z.string(),
+      }),
+    }),
+    z.object({
+      ok: z.literal(false),
+      error: ProblemBody,
+      /** The certificate the device presented, to compare and pin; null before TLS. */
+      fingerprintSha256: z.string().nullable(),
+    }),
+  ])
+  .openapi("RtspTestResult");
 
 const Collection = z
   .object({
@@ -180,6 +290,19 @@ const routes = {
     request: body(TestRequest),
     responses: { 200: json(TestResult, "The outcome"), 404: errorContent("No such device") },
   }),
+  rtspTest: createRoute({
+    method: "post",
+    path: "/devices/rtsp/test",
+    tags: ["devices"],
+    summary:
+      "Test pre-wake ring settings over RTSPS (TLS, Digest, audio track) without saving; reports the certificate's SHA-256",
+    request: body(RtspTestRequest),
+    responses: {
+      200: json(RtspTestResult, "The outcome"),
+      404: errorContent("No such device"),
+      422: errorContent("No password given, and none stored for this address"),
+    },
+  }),
   poll: createRoute({
     method: "post",
     path: "/devices/{id}/poll",
@@ -208,14 +331,19 @@ const routes = {
 export interface DeviceRoutesDeps {
   db: Database;
   devices: Devices;
+  rtsp: RtspManager;
   collector: Collector;
   sessions: CollectionSessions;
   intervalMs: number;
 }
 
 export function deviceRoutes(deps: DeviceRoutesDeps, guard: MiddlewareHandler<ApiEnv>) {
-  const { db, devices, collector, sessions } = deps;
-  const toDevice = (d: DeviceWithCounts) => deviceBody(db, d);
+  const { db, devices, collector, sessions, rtsp } = deps;
+  const toDevice = (d: DeviceWithCounts) => deviceBody(db, d, rtsp);
+  const rtspPasswordMissing = {
+    error: "rtsp_password_required",
+    message: "Enter the RTSP password to turn on the pre-wake buffer.",
+  } as const;
   const inSession = (name: string, what: string) => ({
     error: "collection_session",
     message: `${name} has a collection session that has not put its settings back yet. ${what}`,
@@ -257,6 +385,9 @@ export function deviceRoutes(deps: DeviceRoutesDeps, guard: MiddlewareHandler<Ap
     .openapi(routes.create, async (c) => {
       const input = c.req.valid("json");
       if (deviceNameTaken(db, input.name)) return c.json(nameTaken(input.name), 409);
+      if (input.rtsp?.enabled && input.rtsp.password === undefined) {
+        return c.json(rtspPasswordMissing, 422);
+      }
       const failed = await mustConnect(input.baseUrl, input.password, input.skipTest);
       if (failed) return c.json(failed, 422);
       const id = await devices.create({
@@ -265,7 +396,9 @@ export function deviceRoutes(deps: DeviceRoutesDeps, guard: MiddlewareHandler<Ap
         config: { baseUrl: input.baseUrl },
         password: input.password,
       });
+      if (input.rtsp) await devices.setRtsp(getDevice(db, id) as DeviceRow, input.rtsp);
       collector.wake(id);
+      rtsp.sync(id);
       return c.json(toDevice(getDevice(db, id) as DeviceWithCounts), 201);
     })
     .openapi(routes.update, async (c) => {
@@ -281,13 +414,19 @@ export function deviceRoutes(deps: DeviceRoutesDeps, guard: MiddlewareHandler<Ap
           409,
         );
       }
+      const ring: RtspSettingsInput | null | undefined = input.rtsp;
+      if (ring?.enabled && ring.password === undefined && !device.rtsp_secret_id) {
+        return c.json(rtspPasswordMissing, 422);
+      }
       if (input.password !== undefined || baseUrl !== baseUrlOf(device)) {
         const password = input.password ?? (await devices.password(device).catch(() => ""));
         const failed = await mustConnect(baseUrl, password, input.skipTest);
         if (failed) return c.json(failed, 422);
       }
       await devices.update(device, { name, config: { baseUrl }, password: input.password });
+      if (ring !== undefined) await devices.setRtsp(device, ring);
       collector.wake(device.id);
+      rtsp.sync(device.id);
       return c.json(toDevice(getDevice(db, device.id) as DeviceWithCounts), 200);
     })
     .openapi(routes.remove, (c) => {
@@ -299,6 +438,7 @@ export function deviceRoutes(deps: DeviceRoutesDeps, guard: MiddlewareHandler<Ap
         return c.json(inSession(device.name, "Remove it once the session has ended."), 409);
       }
       devices.remove(device);
+      rtsp.sync(device.id);
       return c.body(null, 204);
     })
     .openapi(routes.test, async (c) => {
@@ -320,6 +460,49 @@ export function deviceRoutes(deps: DeviceRoutesDeps, guard: MiddlewareHandler<Ap
         return c.json({ ok: false as const, error: describeError(error) }, 200);
       }
     })
+    .openapi(routes.rtspTest, async (c) => {
+      const input = c.req.valid("json");
+      let password = input.password;
+      if (password === undefined) {
+        const device = input.deviceId ? getDevice(db, input.deviceId) : null;
+        if (!device) return c.json(notFound, 404);
+        // A stored password goes only to the address it was saved for.
+        if (!device.rtsp_secret_id || baseUrlOf(device) !== input.baseUrl) {
+          return c.json(
+            {
+              error: "rtsp_password_required",
+              message: "Enter the RTSP password to test these settings.",
+            },
+            422,
+          );
+        }
+        try {
+          password = await devices.rtspPassword(device);
+        } catch (error) {
+          return c.json(
+            { ok: false as const, error: describeError(error), fingerprintSha256: null },
+            200,
+          );
+        }
+      }
+      try {
+        const probe = await rtsp.probe({
+          host: hostOf({ config_json: JSON.stringify({ baseUrl: input.baseUrl }) }),
+          port: input.port,
+          username: input.username,
+          password,
+          tlsFingerprintSha256: input.tlsFingerprintSha256,
+        });
+        return c.json({ ok: true as const, ...probe }, 200);
+      } catch (error) {
+        const problem =
+          error instanceof RtspError
+            ? { code: error.code, message: error.message }
+            : describeError(error);
+        const fingerprintSha256 = error instanceof RtspError ? error.fingerprintSha256 : null;
+        return c.json({ ok: false as const, error: problem, fingerprintSha256 }, 200);
+      }
+    })
     .openapi(routes.poll, async (c) => {
       const id = c.req.valid("param").id;
       if (!getDevice(db, id)) return c.json(notFound, 404);
@@ -333,9 +516,12 @@ export function deviceRoutes(deps: DeviceRoutesDeps, guard: MiddlewareHandler<Ap
         startPause(db, { id: Bun.randomUUIDv7(), at, userId: c.var.user?.id ?? null });
         // A session collects nothing while paused: end it and put its settings back.
         sessions.endAllForPause();
+        // The pre-wake rings close and are zeroed at once.
+        rtsp.sync();
       } else if (openPause(db)) {
         endPause(db, at);
         collector.wake();
+        rtsp.sync();
       }
       return c.json(collection(), 200);
     });
@@ -345,7 +531,19 @@ function baseUrlOf(device: DeviceRow): string {
   return (JSON.parse(device.config_json) as { baseUrl: string }).baseUrl;
 }
 
-function deviceBody(db: Database, d: DeviceWithCounts): z.infer<typeof Device> {
+function rtspBody(d: DeviceRow): z.infer<typeof RtspSettings> | null {
+  if (d.rtsp_username === null) return null;
+  return {
+    enabled: d.rtsp_enabled === 1,
+    port: d.rtsp_port ?? RTSP_DEFAULT_PORT,
+    username: d.rtsp_username,
+    passwordSet: d.rtsp_secret_id !== null,
+    preRollSeconds: d.rtsp_pre_roll_seconds ?? RTSP_DEFAULT_PRE_ROLL_SECONDS,
+    tlsFingerprintSha256: d.rtsp_tls_sha256,
+  };
+}
+
+function deviceBody(db: Database, d: DeviceWithCounts, rtsp: RtspManager): z.infer<typeof Device> {
   const session = openSessionFor(db, d.id);
   return {
     id: d.id,
@@ -370,5 +568,7 @@ function deviceBody(db: Database, d: DeviceWithCounts): z.infer<typeof Device> {
       session && session.state !== "ended"
         ? { id: session.id, state: session.state, endsAt: session.ends_at }
         : null,
+    rtsp: rtspBody(d),
+    rtspStatus: rtsp.status(d),
   };
 }

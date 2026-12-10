@@ -104,6 +104,60 @@ settings were confirmed back. Each session's page also lists every change
 Wakewright wrote to the tablet. [ADR 0020](adr/0020-collection-sessions.md)
 records the decision.
 
+## Pre-wake audio buffer (optional)
+
+When the tablet misses a wake word, people usually say it again, so the
+missed attempt is in the seconds before the clip that fired. The device
+keeps no audio of them. With the pre-wake buffer on, Wakewright holds a
+device's most recent audio in memory so that a later version can find
+those misses. This version only holds it: nothing is saved or judged from
+it yet ([ADR 0022](adr/0022-rtsp-prewake-ring.md)).
+
+It is off by default. To turn it on:
+
+1. In Kiosk Satellite, turn on the **camera stream (RTSP)** with **audio**
+   and **TLS**, and set a streaming username and password.
+2. In Wakewright, edit the device and tick **Keep the last … seconds of
+   the tablet's audio in memory**.
+3. Enter the stream's port (8554 unless you changed it), the username and
+   the password. The host is always the device's address; Wakewright
+   connects to `rtsps://<address>:<port>/camera`.
+4. Press **Test and inspect certificate**. Kiosk Satellite's certificate is
+   self-signed, so the first test says it is not trusted and shows its
+   SHA-256 fingerprint.
+5. Check that the fingerprint matches the one Kiosk Satellite shows for
+   its certificate, then press **Pin this certificate and test again**.
+6. Save. The device's card shows **Pre-wake buffer: Connected** and how
+   many seconds are held.
+
+The connection's rules:
+
+- **Always encrypted and authenticated.**
+  - Plain `rtsp://` is never used.
+  - The certificate must match the pin, or come from a CA the Wakewright
+    host trusts. Nothing is sent before that check.
+  - Passwords go only as Digest hashes.
+- **What it holds:** audio only, never video. The **Seconds before a wake
+  word to keep** setting (10 to 60, default 30) plus 20 seconds, in memory.
+- **When it is dropped:** at once when you pause collection, turn the
+  buffer off, change its settings, remove the device or stop Wakewright.
+- **The camera stays on.** Kiosk Satellite starts the camera for any
+  stream client and keeps it running while Wakewright is connected, so
+  the tablet uses more power and the camera is in use. Tell the people in
+  the room.
+- **It never affects collecting clips.** If the stream drops (the tablet
+  restarts, Wi-Fi), Wakewright reconnects on its own, waiting longer each
+  time, up to 2 minutes.
+
+| Pre-wake buffer message                           | What to do                                                                                   |
+| ------------------------------------------------- | -------------------------------------------------------------------------------------------- |
+| The tablet's certificate is not trusted           | Compare the fingerprint with Kiosk Satellite's and pin it.                                   |
+| The certificate does not match the pinned one     | The tablet made a new certificate, or another device answered. Pin again only if they match. |
+| No TLS connection                                 | Turn on TLS for the camera stream in Kiosk Satellite.                                        |
+| The tablet rejected the RTSP username or password | Enter the streaming username and password set in Kiosk Satellite.                            |
+| The camera stream has no audio                    | Turn on audio for the camera stream.                                                         |
+| The tablet's camera stream could not start        | Check the camera in Kiosk Satellite; Wakewright keeps trying.                                |
+
 ## What a clip shows
 
 - **Score and threshold** are the device's own record of the clip. Each
