@@ -13,6 +13,8 @@ import { Devices } from "../src/devices.ts";
 import { Collector } from "../src/ingest.ts";
 import { Judges } from "../src/judges.ts";
 import { Judging } from "../src/judging.ts";
+import type { RtspClientOptions } from "../src/kiosk/rtsp-client.ts";
+import { RtspManager } from "../src/kiosk/rtsp-manager.ts";
 import { createLogger, type Logger } from "../src/log.ts";
 import { openPause } from "../src/db/collection.ts";
 import { CollectionSessions } from "../src/sessions.ts";
@@ -50,6 +52,7 @@ export interface Parts {
   judges: Judges;
   workers: Workers;
   sessions: CollectionSessions;
+  rtsp: RtspManager;
   dataDir: string;
 }
 
@@ -66,6 +69,8 @@ export async function testParts(
     /** Workers declared as if by configuration. */
     declared?: DeclaredWorker[];
     log?: Logger;
+    /** The pre-wake rings' client (a test CA, short timeouts). */
+    rtspClient?: RtspClientOptions;
   } = {},
 ): Promise<Parts> {
   const db = options.db ?? migratedDb();
@@ -115,7 +120,15 @@ export async function testParts(
     onChange: (deviceId) => collector.wake(deviceId),
     now: options.now,
   });
-  return { db, blobs, devices, collector, judging, judges, workers, sessions, dataDir };
+  const rtsp = new RtspManager({
+    db,
+    devices,
+    log: options.log ?? quietLog,
+    paused: () => openPause(db) !== null,
+    client: options.rtspClient ?? { timeoutMs: 2000, describeTimeoutMs: 2000 },
+    backoff: { minMs: 20, maxMs: 200, userFixMs: 200 },
+  });
+  return { db, blobs, devices, collector, judging, judges, workers, sessions, rtsp, dataDir };
 }
 
 export async function testApi(
@@ -127,6 +140,7 @@ export async function testApi(
     fetch?: typeof fetch;
     declared?: DeclaredWorker[];
     log?: Logger;
+    rtspClient?: RtspClientOptions;
   } = {},
 ) {
   const parts = await testParts(options);

@@ -21,6 +21,7 @@ import {
   type Device,
   deviceState,
   devicesKey,
+  rtspStatusText,
   useCollection,
   useDevices,
 } from "../devices.ts";
@@ -175,6 +176,18 @@ function DeviceCard({ device }: { device: Device }) {
           </dd>
           <dt>Diagnostics</dt>
           <dd>{diagnosticsText(reported?.diagnosticsEnabled)}</dd>
+          {device.rtsp?.enabled && (
+            <>
+              <dt>Pre-wake buffer</dt>
+              <dd>
+                <span
+                  className={`${styles.pill} ${styles[`pill_${device.rtspStatus.state}`] ?? ""}`}
+                >
+                  {rtspStatusText(device.rtspStatus)}
+                </span>
+              </dd>
+            </>
+          )}
           <dt>Clips</dt>
           <dd>
             {device.clips > 0 ? (

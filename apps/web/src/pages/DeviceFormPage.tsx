@@ -13,14 +13,30 @@ import {
   PageHeader,
   TextField,
 } from "../components/ui.tsx";
-import { adviceFor, detailFor, type Device, devicesKey, useDevices } from "../devices.ts";
+import {
+  adviceFor,
+  detailFor,
+  type Device,
+  devicesKey,
+  formatFingerprint,
+  rtspAdviceFor,
+  useDevices,
+} from "../devices.ts";
 import { plural } from "../format.ts";
 import styles from "./DeviceFormPage.module.css";
 
 // Add or edit a Kiosk Satellite device. "Test connection" logs in and
-// reads the device without saving; saving tests again on the server.
+// reads the device without saving; saving tests again on the server. The
+// optional pre-wake buffer (ADR 0022) has its own test, which also shows
+// the certificate's fingerprint so it can be pinned.
 
 type TestResult = InferResponseType<typeof v1.devices.test.$post, 200>;
+type RtspTestResult = InferResponseType<typeof v1.devices.rtsp.test.$post, 200>;
+
+const wholeIn = (text: string, min: number, max: number) => {
+  const n = Number(text);
+  return Number.isInteger(n) && n >= min && n <= max;
+};
 
 export function NewDevicePage() {
   return <DeviceForm />;
@@ -52,6 +68,38 @@ function DeviceForm({ device }: { device?: Device }) {
   const [result, setResult] = useState<TestResult | null>(null);
   const [touched, setTouched] = useState(false);
 
+  const stored = device?.rtsp ?? null;
+  const [rtspOn, setRtspOn] = useState(stored?.enabled ?? false);
+  const [rtspPort, setRtspPort] = useState(String(stored?.port ?? 8554));
+  const [rtspUser, setRtspUser] = useState(stored?.username ?? "");
+  const [rtspPassword, setRtspPassword] = useState("");
+  const [preRoll, setPreRoll] = useState(String(stored?.preRollSeconds ?? 30));
+  const [pin, setPin] = useState(stored?.tlsFingerprintSha256 ?? "");
+  const [rtspResult, setRtspResult] = useState<RtspTestResult | null>(null);
+  // A stored password goes only to the address it was saved for.
+  // A stored password goes only to the address and port it was saved for.
+  const canUseStored =
+    Boolean(stored?.passwordSet) &&
+    address === device?.baseUrl &&
+    Number(rtspPort) === stored?.port;
+  const rtspChanged = () => setRtspResult(null);
+
+  const rtspTest = useMutation({
+    mutationFn: (pinned: string) =>
+      call(
+        v1.devices.rtsp.test.$post({
+          json: {
+            baseUrl: address,
+            port: Number(rtspPort),
+            username: rtspUser,
+            ...(rtspPassword ? { password: rtspPassword } : { deviceId: device?.id }),
+            tlsFingerprintSha256: pinned || null,
+          },
+        }),
+      ),
+    onSuccess: setRtspResult,
+  });
+
   const test = useMutation({
     mutationFn: () =>
       call(
@@ -68,6 +116,19 @@ function DeviceForm({ device }: { device?: Device }) {
     },
   });
 
+  // Sent when turned on, or to turn off settings already saved.
+  const rtsp =
+    rtspOn || stored
+      ? {
+          enabled: rtspOn,
+          port: Number(rtspPort),
+          username: rtspUser,
+          ...(rtspPassword ? { password: rtspPassword } : {}),
+          preRollSeconds: Number(preRoll),
+          tlsFingerprintSha256: pin.trim() || null,
+        }
+      : null;
+
   const save = useMutation({
     mutationFn: (skipTest: boolean) => {
       if (device) {
@@ -79,11 +140,16 @@ function DeviceForm({ device }: { device?: Device }) {
               ...(address !== device.baseUrl ? { baseUrl: address } : {}),
               ...(password ? { password } : {}),
               skipTest,
+              ...(rtsp ? { rtsp } : {}),
             },
           }),
         );
       }
-      return call(v1.devices.$post({ json: { name, baseUrl: address, password, skipTest } }));
+      return call(
+        v1.devices.$post({
+          json: { name, baseUrl: address, password, skipTest, ...(rtsp ? { rtsp } : {}) },
+        }),
+      );
     },
     onSuccess: async () => {
       await queryClient.invalidateQueries({ queryKey: devicesKey });
@@ -97,7 +163,22 @@ function DeviceForm({ device }: { device?: Device }) {
     password:
       !device && !password ? "Enter the device's remote administration password." : undefined,
   };
-  const canSubmit = !missing.name && !missing.address && !missing.password;
+  const rtspMissing = {
+    port: rtspOn && !wholeIn(rtspPort, 1, 65535) ? "Enter a port from 1 to 65535." : undefined,
+    username: rtspOn && !rtspUser.trim() ? "Enter the streaming username." : undefined,
+    password:
+      rtspOn && !rtspPassword && !canUseStored ? "Enter the streaming password." : undefined,
+    preRoll:
+      rtspOn && !wholeIn(preRoll, 10, 60)
+        ? "Enter a whole number of seconds from 10 to 60."
+        : undefined,
+    pin:
+      rtspOn && pin.trim() && !/^([0-9a-f]{2}:?){31}[0-9a-f]{2}$/i.test(pin.trim())
+        ? "A SHA-256 fingerprint is 64 hexadecimal digits."
+        : undefined,
+  };
+  const rtspReady = !Object.values(rtspMissing).some(Boolean);
+  const canSubmit = !missing.name && !missing.address && !missing.password && rtspReady;
   const submit = (event: FormEvent) => {
     event.preventDefault();
     setTouched(true);
@@ -164,6 +245,141 @@ function DeviceForm({ device }: { device?: Device }) {
             autoComplete="new-password"
             required={!device}
           />
+
+          <fieldset className={styles.section}>
+            <legend>Pre-wake audio buffer (RTSPS)</legend>
+            <label className={styles.choice}>
+              <input
+                type="checkbox"
+                checked={rtspOn}
+                onChange={(e) => {
+                  setRtspOn(e.target.checked);
+                  rtspChanged();
+                }}
+              />
+              Keep the last {wholeIn(preRoll, 10, 60) ? preRoll : 30} seconds of the tablet's audio
+              in memory, for finding wake words it missed
+            </label>
+            <Alert tone="info" title="What this does">
+              <p>
+                Wakewright connects to the tablet's camera stream over an encrypted RTSPS connection
+                and asks for its audio only. The audio is held in memory, never saved, and dropped
+                when you pause collection, turn this off or Wakewright stops.
+              </p>
+              <p>
+                While connected, Kiosk Satellite keeps the tablet's camera running, because its
+                stream always starts the camera. Tell the people in the room.
+              </p>
+            </Alert>
+            {rtspOn && (
+              <>
+                <TextField
+                  label="RTSP port"
+                  name="rtsp-port"
+                  value={rtspPort}
+                  onChange={(e) => {
+                    setRtspPort(e.target.value);
+                    rtspChanged();
+                  }}
+                  hint="The camera stream's port in Kiosk Satellite (8554 unless you changed it). The host is always the device's address above."
+                  error={touched ? rtspMissing.port : undefined}
+                  inputMode="numeric"
+                  autoComplete="off"
+                />
+                <TextField
+                  label="Streaming username"
+                  name="rtsp-username"
+                  value={rtspUser}
+                  onChange={(e) => {
+                    setRtspUser(e.target.value);
+                    rtspChanged();
+                  }}
+                  error={touched ? rtspMissing.username : undefined}
+                  autoComplete="off"
+                  spellCheck={false}
+                />
+                <TextField
+                  label="Streaming password"
+                  name="rtsp-password"
+                  type="password"
+                  value={rtspPassword}
+                  onChange={(e) => {
+                    setRtspPassword(e.target.value);
+                    rtspChanged();
+                  }}
+                  hint={
+                    canUseStored
+                      ? "Leave empty to keep the stored password."
+                      : stored?.passwordSet
+                        ? "Enter it again: the stored password is used only at the address and port it was saved for."
+                        : "Set with the username for the camera stream in Kiosk Satellite. Stored encrypted."
+                  }
+                  error={touched ? rtspMissing.password : undefined}
+                  autoComplete="new-password"
+                />
+                <TextField
+                  label="Seconds before a wake word to keep"
+                  name="rtsp-pre-roll"
+                  value={preRoll}
+                  onChange={(e) => setPreRoll(e.target.value)}
+                  hint="10 to 60. Wakewright holds this plus 20 seconds."
+                  error={touched ? rtspMissing.preRoll : undefined}
+                  inputMode="numeric"
+                  autoComplete="off"
+                />
+                <TextField
+                  label="Pinned certificate (SHA-256)"
+                  name="rtsp-pin"
+                  value={pin}
+                  onChange={(e) => {
+                    setPin(e.target.value);
+                    rtspChanged();
+                  }}
+                  hint="Kiosk Satellite's certificate is self-signed: test, compare the fingerprint with the one Kiosk Satellite shows, then pin it. Leave empty only for a certificate from a CA this server trusts."
+                  error={touched ? rtspMissing.pin : undefined}
+                  autoComplete="off"
+                  spellCheck={false}
+                />
+                <div className={styles.results} aria-live="polite">
+                  {rtspTest.isError && <Alert tone="error">{errorMessage(rtspTest.error)}</Alert>}
+                  {rtspResult && (
+                    <RtspOutcome
+                      result={rtspResult}
+                      pinned={pin.trim()}
+                      onPin={(fingerprint) => {
+                        setPin(fingerprint);
+                        setRtspResult(null);
+                        rtspTest.mutate(fingerprint);
+                      }}
+                    />
+                  )}
+                </div>
+                <div>
+                  <Button
+                    onClick={() => {
+                      setTouched(true);
+                      const needed = [rtspMissing.port, rtspMissing.username, rtspMissing.pin];
+                      if (!rtspPassword && !canUseStored) {
+                        setRtspResult({
+                          ok: false,
+                          error: {
+                            code: "rtsp_password_required",
+                            message: "Enter the streaming password to test.",
+                          },
+                          fingerprintSha256: null,
+                        });
+                        return;
+                      }
+                      if (!missing.address && !needed.some(Boolean)) rtspTest.mutate(pin.trim());
+                    }}
+                    disabled={rtspTest.isPending}
+                  >
+                    {rtspTest.isPending ? "Testing…" : "Test and inspect certificate"}
+                  </Button>
+                </div>
+              </>
+            )}
+          </fieldset>
 
           <div className={styles.results} aria-live="polite">
             {test.isError && <Alert tone="error">{errorMessage(test.error)}</Alert>}
@@ -236,5 +452,54 @@ function TestOutcome({ result }: { result: TestResult }) {
       </Alert>
       {r.diagnosticsEnabled === false && <DiagnosticsOff />}
     </>
+  );
+}
+
+function RtspOutcome({
+  result,
+  pinned,
+  onPin,
+}: {
+  result: RtspTestResult;
+  pinned: string;
+  onPin: (fingerprint: string) => void;
+}) {
+  if (result.ok) {
+    return (
+      <Alert tone="success" title="Connected over RTSPS">
+        <p>
+          Audio: AAC, {result.audio.sampleRate / 1000} kHz,{" "}
+          {result.audio.channels === 1 ? "mono" : `${result.audio.channels} channels`}.{" "}
+          {result.trust === "pinned"
+            ? "The certificate matches the pinned fingerprint."
+            : "The certificate is from a certificate authority this server trusts."}
+        </p>
+        <p className={styles.fingerprint}>{formatFingerprint(result.fingerprintSha256)}</p>
+      </Alert>
+    );
+  }
+  const advice = rtspAdviceFor(result.error.code);
+  const seen = result.fingerprintSha256;
+  const canPin =
+    seen !== null &&
+    (result.error.code === "tls_untrusted" || result.error.code === "tls_pin_mismatch");
+  return (
+    <Alert tone={canPin ? "warning" : "error"} title={advice.title}>
+      {detailFor(result.error.code, result.error.message) && <p>{result.error.message}</p>}
+      <p>{advice.fix}</p>
+      {canPin && seen && (
+        <>
+          <p>The tablet presented this certificate (SHA-256):</p>
+          <p className={styles.fingerprint}>{formatFingerprint(seen)}</p>
+          {seen !== pinned.toLowerCase().replace(/:/g, "") && (
+            <div>
+              <Button size="small" onClick={() => onPin(seen)}>
+                Pin this certificate and test again
+              </Button>
+            </div>
+          )}
+        </>
+      )}
+    </Alert>
   );
 }

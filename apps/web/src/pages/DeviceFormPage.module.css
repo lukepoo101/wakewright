@@ -8,6 +8,41 @@
   gap: var(--space-5);
 }
 
+.section {
+  margin: 0;
+  padding: var(--space-4) 0 0;
+  border: 0;
+  border-top: 1px solid var(--color-border);
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-4);
+}
+
+.section legend {
+  padding: 0;
+  font-weight: 600;
+}
+
+.choice {
+  display: flex;
+  align-items: flex-start;
+  gap: var(--space-2);
+}
+
+.choice input {
+  flex: none;
+  width: 1.125rem;
+  height: 1.125rem;
+  margin: 0.15rem 0 0;
+  accent-color: var(--color-accent);
+}
+
+.fingerprint {
+  font-family: var(--font-mono);
+  overflow-wrap: anywhere;
+  font-size: var(--text-small);
+}
+
 .results {
   display: flex;
   flex-direction: column;

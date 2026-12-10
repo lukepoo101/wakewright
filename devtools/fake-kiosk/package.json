@@ -9,7 +9,9 @@
   },
   "exports": {
     ".": "./src/server.ts",
-    "./synth": "./src/synth.ts"
+    "./synth": "./src/synth.ts",
+    "./rtsp": "./src/rtsp.ts",
+    "./tls": "./src/tls.ts"
   },
   "dependencies": {
     "@wakewright/parent": "workspace:*",

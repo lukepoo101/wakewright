@@ -252,3 +252,54 @@ describe("0002: clip settings and clipping", () => {
     expect(JSON.parse(device?.reported_json ?? "{}").wakeWords).toEqual(["hey_jarvis", "alexa"]);
   });
 });
+
+describe("0008: the pre-wake ring's settings", () => {
+  test("every existing device keeps everything and has the ring off", () => {
+    const db = openDatabase(":memory:");
+    migrate(db, { list: migrations.slice(0, 7) });
+    db.run(
+      `INSERT INTO secrets (id, kind, ciphertext, key_version, created_at)
+       VALUES ('s1', 'device_password', x'00', 1, 't')`,
+    );
+    db.run(
+      `INSERT INTO devices (id, name, source, config_json, secret_id, cursor_json, created_at,
+         updated_at)
+       VALUES ('d1', 'Office', 'kiosk_satellite', '{"baseUrl":"http://10.0.0.5:2324"}', 's1',
+         '{"activations":"1"}', 't', 't')`,
+    );
+    migrate(db);
+    expect(db.query("SELECT * FROM devices").get()).toMatchObject({
+      id: "d1",
+      config_json: '{"baseUrl":"http://10.0.0.5:2324"}',
+      secret_id: "s1",
+      cursor_json: '{"activations":"1"}',
+      rtsp_enabled: 0,
+      rtsp_port: null,
+      rtsp_username: null,
+      rtsp_secret_id: null,
+      rtsp_pre_roll_seconds: null,
+      rtsp_tls_sha256: null,
+    });
+  });
+
+  test("the database refuses values outside the allowed ranges", () => {
+    const db = openDatabase(":memory:");
+    migrate(db);
+    db.run(
+      `INSERT INTO devices (id, name, source, config_json, created_at, updated_at)
+       VALUES ('d1', 'Office', 'kiosk_satellite', '{}', 't', 't')`,
+    );
+    for (const set of [
+      "rtsp_enabled = 2",
+      "rtsp_port = 0",
+      "rtsp_port = 65536",
+      "rtsp_pre_roll_seconds = 9",
+      "rtsp_pre_roll_seconds = 61",
+      `rtsp_tls_sha256 = '${"A".repeat(64)}'`,
+      "rtsp_tls_sha256 = 'abc'",
+    ]) {
+      expect(() => db.run(`UPDATE devices SET ${set}`)).toThrow(/CHECK/);
+    }
+    db.run(`UPDATE devices SET rtsp_port = 8554, rtsp_tls_sha256 = '${"a".repeat(64)}'`);
+  });
+});

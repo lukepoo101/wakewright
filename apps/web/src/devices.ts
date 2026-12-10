@@ -93,7 +93,87 @@ export function adviceFor(code: string): { title: string; fix: string } {
       };
     case "name_taken":
       return { title: "That name is in use", fix: "Choose another name for this device." };
+    case "rtsp_password_required":
+      return { title: "Enter the RTSP password", fix: "It is stored encrypted." };
     default:
       return { title: "Something went wrong", fix: "Try again; the server log has details." };
+  }
+}
+
+/** A SHA-256 fingerprint as Kiosk Satellite and browsers show it: AB:CD:… */
+export function formatFingerprint(hex: string): string {
+  return (hex.toUpperCase().match(/../g) ?? []).join(":");
+}
+
+/** The pre-wake buffer's state in words, for a device with it turned on. */
+export function rtspStatusText(status: Device["rtspStatus"]): string {
+  switch (status.state) {
+    case "connected":
+      return `Connected · ${Math.floor(status.bufferedSeconds)} s of audio held in memory`;
+    case "connecting":
+      return status.lastError
+        ? `Reconnecting · last try: ${status.lastError.message}`
+        : "Connecting…";
+    case "paused":
+      return "Paused with collection · nothing held";
+    case "error":
+      return `Not connected · ${status.lastError?.message ?? "unknown error"} Retrying.`;
+    default:
+      return "Off";
+  }
+}
+
+/** What went wrong with the RTSPS connection, and what to do about it. */
+export function rtspAdviceFor(code: string): { title: string; fix: string } {
+  switch (code) {
+    case "tls_untrusted":
+      return {
+        title: "The tablet's certificate is not trusted",
+        fix: "Kiosk Satellite uses a self-signed certificate. Check that the fingerprint below matches the one Kiosk Satellite shows for its certificate, then pin it.",
+      };
+    case "tls_pin_mismatch":
+      return {
+        title: "The certificate does not match the pinned fingerprint",
+        fix: "The tablet's certificate changed, or something else answered at this address. Pin the new fingerprint only if Kiosk Satellite shows the same one.",
+      };
+    case "tls_failed":
+      return {
+        title: "No TLS connection",
+        fix: "Turn on TLS for the camera stream in Kiosk Satellite: Wakewright connects only over rtsps://.",
+      };
+    case "auth_failed":
+      return {
+        title: "The tablet rejected the RTSP username or password",
+        fix: "Enter the streaming username and password set for the camera stream in Kiosk Satellite.",
+      };
+    case "auth_unsupported":
+      return {
+        title: "The stream does not offer Digest authentication",
+        fix: "Set a streaming username and password in Kiosk Satellite.",
+      };
+    case "no_audio":
+      return {
+        title: "The camera stream has no audio",
+        fix: "Turn on audio for the camera stream in Kiosk Satellite.",
+      };
+    case "unsupported_audio":
+      return {
+        title: "The stream's audio is not what Wakewright reads",
+        fix: "Wakewright reads 16 kHz mono AAC, as Kiosk Satellite sends it. Update Kiosk Satellite.",
+      };
+    case "unavailable":
+      return {
+        title: "The tablet's camera stream could not start",
+        fix: "Check the camera in Kiosk Satellite. Wakewright keeps trying.",
+      };
+    case "not_found":
+      return {
+        title: "No camera stream at this address",
+        fix: "Turn on the camera stream (RTSP) in Kiosk Satellite and check the port.",
+      };
+    case "rtsp_password_required":
+      return { title: "Enter the RTSP password", fix: "It is stored encrypted." };
+    default:
+      return adviceFor(code);
   }
 }

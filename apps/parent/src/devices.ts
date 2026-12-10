@@ -6,7 +6,9 @@ import {
   getSecret,
   insertDevice,
   insertSecret,
+  forgetRtspCredentials,
   removeDevice,
+  setDeviceRtsp,
   updateDevice,
 } from "./db/devices.ts";
 import { kioskSource } from "./kiosk/source.ts";
@@ -24,6 +26,19 @@ import {
 // biome-ignore lint/suspicious/noExplicitAny: each source has its own config type
 export const sources: Record<string, Source<any>> = { [kioskSource.id]: kioskSource };
 
+/** The pre-wake ring's settings as the API takes them (ADR 0022). */
+export interface RtspSettingsInput {
+  enabled: boolean;
+  port: number;
+  username: string;
+  /** Leave out to keep the stored password. */
+  password?: string;
+  preRollSeconds: number;
+  tlsFingerprintSha256: string | null;
+}
+
+type SecretKind = "device_password" | "rtsp_password";
+
 export interface ConnectionReport {
   state: ReportedState;
   /** Clips the device holds right now. */
@@ -40,7 +55,7 @@ export class Devices {
   async create(d: { name: string; source: string; config: unknown; password: string }) {
     const id = Bun.randomUUIDv7();
     const at = new Date().toISOString();
-    const secretId = await this.storePassword(d.password, at);
+    const secretId = await this.storePassword("device_password", d.password, at);
     insertDevice(this.db, {
       id,
       name: d.name,
@@ -58,7 +73,8 @@ export class Devices {
   ): Promise<void> {
     const at = new Date().toISOString();
     const configJson = JSON.stringify(d.config);
-    const secretId = d.password === undefined ? null : await this.storePassword(d.password, at);
+    const secretId =
+      d.password === undefined ? null : await this.storePassword("device_password", d.password, at);
     updateDevice(this.db, device.id, {
       name: d.name,
       configJson,
@@ -78,7 +94,54 @@ export class Devices {
   async password(device: DeviceRow): Promise<string> {
     const sealed = device.secret_id ? getSecret(this.db, device.secret_id) : null;
     if (!device.secret_id || !sealed) throw new Error(`Device ${device.id} has no password`);
-    return this.box.open(sealed, secretContext(device.secret_id));
+    return this.box.open(sealed, secretContext(device.secret_id, "device_password"));
+  }
+
+  /**
+   * After the device's host changed: turns the ring off and forgets its
+   * password and pinned certificate, which belonged to the old host.
+   */
+  forgetRtspCredentials(device: DeviceRow): void {
+    forgetRtspCredentials(this.db, device.id, new Date().toISOString());
+    deleteUnusedSecrets(this.db);
+  }
+
+  /** The camera stream's password; throws SecretUnreadable if the key changed. */
+  async rtspPassword(device: DeviceRow): Promise<string> {
+    const id = device.rtsp_secret_id;
+    const sealed = id ? getSecret(this.db, id) : null;
+    if (!id || !sealed) throw new Error(`Device ${device.id} has no RTSP password`);
+    return this.box.open(sealed, secretContext(id, "rtsp_password"));
+  }
+
+  /**
+   * Saves the pre-wake ring settings, or with null forgets them and the
+   * password. The caller has checked that an enabled ring has a password.
+   */
+  async setRtsp(device: DeviceRow, rtsp: RtspSettingsInput | null): Promise<void> {
+    const at = new Date().toISOString();
+    if (rtsp === null) {
+      setDeviceRtsp(this.db, device.id, null, at);
+    } else {
+      const secretId =
+        rtsp.password === undefined
+          ? null
+          : await this.storePassword("rtsp_password", rtsp.password, at);
+      setDeviceRtsp(
+        this.db,
+        device.id,
+        {
+          enabled: rtsp.enabled,
+          port: rtsp.port,
+          username: rtsp.username,
+          preRollSeconds: rtsp.preRollSeconds,
+          tlsSha256: rtsp.tlsFingerprintSha256,
+          secretId,
+        },
+        at,
+      );
+    }
+    deleteUnusedSecrets(this.db);
   }
 
   connect(source: string, config: unknown, password: string): SourceConnection {
@@ -98,12 +161,12 @@ export class Devices {
     };
   }
 
-  private async storePassword(password: string, at: string): Promise<string> {
+  private async storePassword(kind: SecretKind, password: string, at: string): Promise<string> {
     const id = Bun.randomUUIDv7();
     insertSecret(this.db, {
       id,
-      kind: "device_password",
-      ciphertext: await this.box.seal(password, secretContext(id)),
+      kind,
+      ciphertext: await this.box.seal(password, secretContext(id, kind)),
       keyVersion: KEY_VERSION,
       at,
     });
@@ -111,8 +174,8 @@ export class Devices {
   }
 }
 
-function secretContext(secretId: string): string {
-  return `wakewright/secret/${secretId}/device_password`;
+function secretContext(secretId: string, kind: SecretKind): string {
+  return `wakewright/secret/${secretId}/${kind}`;
 }
 
 export function describeError(error: unknown): { code: string; message: string } {

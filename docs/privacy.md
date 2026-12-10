@@ -35,13 +35,25 @@ anyone in the room, including guests and children.
   on almost anything said nearby, and every wake and near miss is kept, so
   tell the people in the room. The tablet also acts on what it hears, as
   it always does when it wakes.
+- **The pre-wake buffer is off unless you turn it on** for a device
+  ([ADR 0022](adr/0022-rtsp-prewake-ring.md)).
+  - When on, Wakewright keeps a connection to the tablet's camera stream.
+    The connection is encrypted (RTSPS, with a checked certificate) and
+    needs the stream's username and password.
+  - Wakewright takes only the audio. It holds the last 30 to 80 seconds in
+    memory, so it can later look for wake words the tablet missed.
+  - That audio is never written to disk. It is dropped at once when you
+    pause collection, turn the buffer off, remove the device or stop
+    Wakewright.
+  - While connected, Kiosk Satellite keeps the tablet's camera running.
+    Wakewright receives no video, but tell the people in the room.
 - **Behind a login.** The web UI and every clip need the admin account,
   or, with `WAKEWRIGHT__AUTH__MODE=none`, the sign-in of the reverse proxy
   in front of it.
   Audio is served with `Cache-Control: private`, so shared caches do not
   keep it.
-- **Device passwords and judges' API keys** are stored encrypted with a
-  key that is not in the database
+- **Device passwords, camera stream passwords and judges' API keys** are
+  stored encrypted with a key that is not in the database
   ([configuration.md](configuration.md#the-secret-key)). An API key is
   never shown again after it is saved and goes only to a worker allowed to
   run that judge.
@@ -54,5 +66,7 @@ Text you can show the household:
 > voice assistant heard, or nearly heard, its wake word. They may include
 > anyone in the room. Recordings stay on this computer and are used only to
 > make the wake word work better. (If you set up a cloud judge, say which
-> service also receives them.) They are kept until someone deletes them.
+> service also receives them. If the pre-wake buffer is on, say that the
+> tablet's camera stays on and that up to the last minute of audio is held
+> in memory, never saved.) They are kept until someone deletes them.
 > Recording can be paused at any time.

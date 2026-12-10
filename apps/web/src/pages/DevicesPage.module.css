@@ -60,6 +60,30 @@
   gap: var(--space-2);
 }
 
+.pill {
+  display: inline-block;
+  padding: 0 var(--space-2);
+  border-radius: 999px;
+  border: 1px solid var(--color-border);
+  font-size: var(--text-small);
+}
+
+.pill_connected {
+  border-color: var(--color-ok);
+  color: var(--color-ok);
+}
+
+.pill_error {
+  border-color: var(--color-error);
+  color: var(--color-error);
+}
+
+.pill_paused,
+.pill_connecting {
+  border-color: var(--color-warn);
+  color: var(--color-warn);
+}
+
 .facts {
   display: grid;
   grid-template-columns: max-content 1fr;
