@@ -1,9 +1,11 @@
 # syntax=docker/dockerfile:1
-# The parent image: the server bundle and the built SPA on Bun's distroless
-# base (no shell, no package manager). Build from the repository root:
+# The parent image: the server bundle and the built SPA on Debian 13 distroless
+# (no shell, no package manager), with the pinned Bun binary copied from the
+# build stage so Renovate can refresh distroless libc security rebuilds
+# independently of Bun releases. Build from the repository root:
 #   docker build -f deploy/docker/parent.Dockerfile .
-# Both bases are pinned by digest; scripts/check-versions.ts keeps their Bun
-# version equal to mise.toml's.
+# Both bases are pinned by digest; scripts/check-versions.ts keeps the build
+# stage's Bun version equal to mise.toml's.
 
 FROM oven/bun:1.4.4-slim@sha256:1846adf22496bd711036aae8be147e57bdebbaea2e5264e3e0b5af1db187d9a4 AS build
 # Include this stage in the image's SBOM: the runtime image holds one
@@ -19,12 +21,13 @@ RUN bun install --frozen-lockfile --production
 COPY apps ./apps
 RUN bun run build && mkdir -p /out-data
 
-FROM oven/bun:1.4.4-distroless@sha256:153a951ae40106e125898103e6e990ee0f38e6aee7f561029e26cf9fbed23470
+FROM gcr.io/distroless/base-nossl-debian13:nonroot@sha256:a6d287ece9070d33e24682f426e24c95f3ee30ca5a5ffc0826d6be87aba0441b
 LABEL org.opencontainers.image.title="wakewright" \
       org.opencontainers.image.description="Wakewright parent: collects and stores wake word clips" \
       org.opencontainers.image.licenses="Apache-2.0" \
       org.opencontainers.image.source="https://github.com/lukepoo101/wakewright"
 COPY LICENSE NOTICE /usr/share/licenses/wakewright/
+COPY --from=build /usr/local/bin/bun /usr/local/bin/bun
 COPY --from=build /src/dist /app
 COPY --from=build --chown=10001:10001 /out-data /data
 WORKDIR /app
