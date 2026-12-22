@@ -40,6 +40,8 @@ it always puts the settings back and confirms they are back.
 - [Kiosk Satellite devices](docs/kiosk-satellite.md): turning on wake word
   diagnostics, adding a device, and what each problem means.
 - [Privacy](docs/privacy.md): what is kept, where, and for how long.
+- [Investigations](docs/investigations/README.md): experiments run with
+  data Wakewright collected, such as reducing missed "Alexa" wake words.
 
 ## How it fits together
 

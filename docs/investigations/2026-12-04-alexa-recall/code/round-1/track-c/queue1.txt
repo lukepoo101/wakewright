@@ -1,0 +1,39 @@
+synth__s1__all 1 base --real none
+pos__s1__f0 1 base --real pos --exclude-fold 0
+pos__s1__f1 1 base --real pos --exclude-fold 1
+pos__s1__f2 1 base --real pos --exclude-fold 2
+pos__s1__f3 1 base --real pos --exclude-fold 3
+pos__s1__all 1 base --real pos
+posneg__s1__f0 1 base --real posneg --exclude-fold 0
+posneg__s1__f1 1 base --real posneg --exclude-fold 1
+posneg__s1__f2 1 base --real posneg --exclude-fold 2
+posneg__s1__f3 1 base --real posneg --exclude-fold 3
+posneg__s1__all 1 base --real posneg
+synthnegall__s1__all 1 base --real none --adv-set synth_negall
+posnegnegall__s1__f0 1 base --real posneg --adv-set synth_negall --exclude-fold 0
+posnegnegall__s1__f1 1 base --real posneg --adv-set synth_negall --exclude-fold 1
+posnegnegall__s1__f2 1 base --real posneg --adv-set synth_negall --exclude-fold 2
+posnegnegall__s1__f3 1 base --real posneg --adv-set synth_negall --exclude-fold 3
+posnegnegall__s1__all 1 base --real posneg --adv-set synth_negall
+synth__s2__all 2 base --real none
+synthnegall__s2__all 2 base --real none --adv-set synth_negall
+pos__s2__f0 2 base --real pos --exclude-fold 0
+pos__s2__f1 2 base --real pos --exclude-fold 1
+pos__s2__f2 2 base --real pos --exclude-fold 2
+pos__s2__f3 2 base --real pos --exclude-fold 3
+pos__s2__all 2 base --real pos
+pnnasp20__s1__f0 1 base --real posneg --adv-set synth_negall --speech-weight 20 --exclude-fold 0
+pnnasp20__s1__f1 1 base --real posneg --adv-set synth_negall --speech-weight 20 --exclude-fold 1
+pnnasp20__s1__f2 1 base --real posneg --adv-set synth_negall --speech-weight 20 --exclude-fold 2
+pnnasp20__s1__f3 1 base --real posneg --adv-set synth_negall --speech-weight 20 --exclude-fold 3
+pnnasp20__s1__all 1 base --real posneg --adv-set synth_negall --speech-weight 20
+pnnasp20__s2__f0 2 base --real posneg --adv-set synth_negall --speech-weight 20 --exclude-fold 0
+pnnasp20__s2__f1 2 base --real posneg --adv-set synth_negall --speech-weight 20 --exclude-fold 1
+pnnasp20__s2__f2 2 base --real posneg --adv-set synth_negall --speech-weight 20 --exclude-fold 2
+pnnasp20__s2__f3 2 base --real posneg --adv-set synth_negall --speech-weight 20 --exclude-fold 3
+pnnasp20__s2__all 2 base --real posneg --adv-set synth_negall --speech-weight 20
+pnnasp20__s3__f0 3 base --real posneg --adv-set synth_negall --speech-weight 20 --exclude-fold 0
+pnnasp20__s3__f1 3 base --real posneg --adv-set synth_negall --speech-weight 20 --exclude-fold 1
+pnnasp20__s3__f2 3 base --real posneg --adv-set synth_negall --speech-weight 20 --exclude-fold 2
+pnnasp20__s3__f3 3 base --real posneg --adv-set synth_negall --speech-weight 20 --exclude-fold 3
+pnnasp20__s3__all 3 base --real posneg --adv-set synth_negall --speech-weight 20
