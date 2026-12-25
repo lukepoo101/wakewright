@@ -79,7 +79,8 @@ export function insertDevice(
 
 /**
  * Saves edited settings. A changed address resets what was learnt from the
- * old one (cursor, reported state, status), because it may be another device.
+ * old one (cursor, reported state, status) and turns context recordings off,
+ * because it may be another device.
  */
 export function updateDevice(
   db: Database,
@@ -94,7 +95,8 @@ export function updateDevice(
        reported_at = CASE WHEN ?6 THEN NULL ELSE reported_at END,
        last_error_code = CASE WHEN ?6 THEN NULL ELSE last_error_code END,
        last_error = CASE WHEN ?6 THEN NULL ELSE last_error END,
-       failures = CASE WHEN ?6 THEN 0 ELSE failures END
+       failures = CASE WHEN ?6 THEN 0 ELSE failures END,
+       rtsp_context = CASE WHEN ?6 THEN 0 ELSE rtsp_context END
      WHERE id = ?1`,
   ).run(id, d.name, d.configJson, d.secretId, d.at, d.reset ? 1 : 0);
 }
@@ -114,7 +116,10 @@ export interface RtspColumns {
   username: string;
   preRollSeconds: number;
   tlsSha256: string | null;
-  /** Store context recordings; null keeps the stored choice. Off when the ring is. */
+  /**
+   * Store context recordings. Null keeps the stored choice, which was made for
+   * one stream: a new port turns it off. Off when the ring is.
+   */
   context: boolean | null;
   /** A new password's secret; null keeps the stored one. */
   secretId: string | null;
@@ -135,7 +140,8 @@ export function setDeviceRtsp(db: Database, id: string, rtsp: RtspColumns | null
     `UPDATE devices SET rtsp_enabled = ?2, rtsp_port = ?3, rtsp_username = ?4,
        rtsp_secret_id = coalesce(?5, rtsp_secret_id), rtsp_pre_roll_seconds = ?6,
        rtsp_tls_sha256 = ?7, updated_at = ?8,
-       rtsp_context = CASE WHEN ?2 = 1 THEN coalesce(?9, rtsp_context) ELSE 0 END
+       rtsp_context = CASE WHEN ?2 = 0 THEN 0
+         ELSE coalesce(?9, CASE WHEN rtsp_port IS ?3 THEN rtsp_context ELSE 0 END) END
      WHERE id = ?1`,
   ).run(
     id,

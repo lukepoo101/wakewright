@@ -515,6 +515,9 @@ export function clipRoutes(
   // One stored WAV; `download` is the file name to save it under, if any.
   async function sendWav(c: Context<ApiEnv>, sha256: string, download: string | null) {
     const file = blobs.file(sha256);
+    if (!(await file.exists())) {
+      return c.json({ error: "audio_missing", message: "The audio file is missing." }, 404);
+    }
     const size = file.size;
     const etag = `"sha256:${sha256}"`;
     const headers: Record<string, string> = {

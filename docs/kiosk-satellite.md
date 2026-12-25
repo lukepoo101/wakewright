@@ -168,7 +168,8 @@ with 2 seconds before it and up to 1 second after it
 
 > **This saves the start of commands and other people's speech.** Tell the
 > people in the room, and read [privacy.md](privacy.md) first. It is off by
-> default, and turning the buffer off turns it off.
+> default. Turning the buffer off, or changing the tablet's address or RTSP
+> port, turns it off again.
 
 - The clip page plays the recording under the clip, or says why there is
   none. The usual reasons are that the camera stream was not connected, or

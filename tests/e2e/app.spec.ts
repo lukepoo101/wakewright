@@ -112,6 +112,13 @@ test("context recordings: off by default, chosen per device, and played on the c
   await page.getByLabel(/^Keep the last 30 seconds/).uncheck();
   await page.getByLabel(/^Keep the last 30 seconds/).check();
   await expect(choice).not.toBeChecked();
+  // Chosen for one address and port, so editing either asks again.
+  for (const field of ["Address", "RTSP port"]) {
+    await choice.check();
+    await page.getByLabel(field, { exact: true }).press("End");
+    await page.getByLabel(field, { exact: true }).press("1");
+    await expect(choice).not.toBeChecked();
+  }
 
   const { clips } = await (await page.request.get("/api/v1/clips")).json();
   const id = clips[0].id as string;

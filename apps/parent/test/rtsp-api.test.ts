@@ -197,6 +197,32 @@ describe("the context recordings setting", () => {
     await s.patch(body.id, { baseUrl: "http://localhost:2324" });
     expect(getDevice(s.t.db, body.id)?.rtsp_context).toBe(0);
   });
+
+  test("a new address or port turns it off unless the same request turns it on", async () => {
+    const s = await setUp();
+    const { body } = await s.add({ contextRecordings: true });
+    const stored = () => getDevice(s.t.db, body.id);
+    const on = async (json: object) => {
+      expect((await s.patch(body.id, json)).status).toBe(200);
+      expect(stored()?.rtsp_enabled).toBe(1);
+      return stored()?.rtsp_context;
+    };
+    const again = { rtsp: s.rtsp({ contextRecordings: true }) };
+    expect(stored()?.rtsp_context).toBe(1);
+    // A new host with a fresh password, saying nothing about recordings.
+    expect(await on({ baseUrl: "http://localhost:2324", rtsp: s.rtsp() })).toBe(0);
+    expect(await on(again)).toBe(1);
+    // A new RTSP port.
+    expect(await on({ rtsp: s.rtsp({ port: s.port + 1 }) })).toBe(0);
+    expect(await on(again)).toBe(1);
+    // The same host at another administration port may be another device too.
+    expect(await on({ baseUrl: "http://localhost:2325" })).toBe(0);
+    expect(await on(again)).toBe(1);
+    // Chosen for the new address in the same request.
+    expect(await on({ baseUrl: BASE, ...again })).toBe(1);
+    // Saving the same settings changes nothing.
+    expect(await on({ baseUrl: BASE, rtsp: s.rtsp() })).toBe(1);
+  });
 });
 
 describe("a new address or port", () => {

@@ -143,7 +143,8 @@ const RtspInput = z
     /**
      * Store about 2 s before and 1 s after each new clip, from the ring
      * (ADR 0023): this saves the start of commands and anyone speaking.
-     * Leave out to keep the setting; turning the ring off turns it off.
+     * Leave out to keep the setting; turning the ring off, or a new
+     * address or port, turns it off.
      */
     contextRecordings: z.boolean().optional(),
   })

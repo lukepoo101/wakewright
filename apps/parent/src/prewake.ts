@@ -14,7 +14,7 @@ import {
 } from "./kiosk/aac-decode.ts";
 import { alignClip } from "./kiosk/align.ts";
 import type { RingAccess } from "./kiosk/rtsp-manager.ts";
-import { type RingSnapshot, toAdts } from "./kiosk/rtsp-ring.ts";
+import { type RingSnapshot, type RtspRing, toAdts } from "./kiosk/rtsp-ring.ts";
 import type { Logger } from "./log.ts";
 import { encodeWav, readWav } from "./wav.ts";
 
@@ -53,7 +53,9 @@ import { encodeWav, readWav } from "./wav.ts";
 // them turned on, near misses are looked for in the ring too, and once a
 // clip is found the seconds around it go to contexts.ts. Near misses are
 // never searched for missed wake words. The clips of one poll are handled
-// together, so a burst decodes each stretch of the ring once.
+// together, so a burst decodes each stretch of the ring once. On a device
+// without them each fired clip is looked at on its own, and only the
+// audio its search needs is decoded.
 
 const RATE = 16_000;
 const PER_MS = RATE / 1000;
@@ -137,8 +139,11 @@ interface Alignment {
   fullSearch: boolean;
 }
 
-/** One unbroken stretch of a ring, decoded, shared by the clips of one poll. */
+/** One unbroken stretch of a ring, decoded; the clips of one poll may share it. */
 interface DecodedRun {
+  /** The ring and the run in it: a replaced ring numbers its runs afresh. */
+  ring: RtspRing;
+  runId: number;
   startWallMs: number;
   endWallMs: number;
   deviceStartWallMs: number | null;
@@ -192,7 +197,7 @@ export class Prewake {
   private readonly pending = new Map<string, Pending>();
   private readonly timers = new Set<ReturnType<typeof setTimeout>>();
   private readonly sweeper: ReturnType<typeof setInterval>;
-  /** The batches run one after another: decoding is the expensive part. */
+  /** Batches run one after another: they decode everything the ring holds. */
   private queue: Promise<unknown> = Promise.resolve();
   private stopped = false;
 
@@ -217,32 +222,44 @@ export class Prewake {
   }
 
   /**
-   * The clips one poll stored, oldest first: looked at together once the
-   * ring holds all of them. Clips nobody wants are skipped at once.
+   * The clips one poll stored, oldest first. A device's clips are looked at
+   * together once the ring holds all of them when it stores context
+   * recordings; otherwise each fired clip once the ring holds it. Clips
+   * nobody wants are skipped at once.
    */
   handleClips(clips: readonly ClipRow[]): void {
     if (this.stopped) return;
-    const byDevice = new Map<string, ClipRow[]>();
+    const batches = new Map<string, ClipRow[]>();
     for (const clip of clips) {
       if (!this.contexts.wanted(clip)) {
         if (clip.capture_reason !== "fired" || !this.rings.access(clip.device_id)) continue;
       }
-      const batch = byDevice.get(clip.device_id);
+      if (!this.contexts.enabled(clip.device_id)) {
+        this.later([clip], 0, () => this.processBatch([clip]));
+        continue;
+      }
+      const batch = batches.get(clip.device_id);
       if (batch) batch.push(clip);
-      else byDevice.set(clip.device_id, [clip]);
+      else batches.set(clip.device_id, [clip]);
     }
-    for (const [deviceId, batch] of byDevice) {
-      const newest = Math.max(...batch.map((c) => Date.parse(c.captured_at)));
-      const least = this.contexts.enabled(deviceId) ? CONTEXT_SETTLE_MS : 0;
-      const wait = this.settle
-        ? Math.min(MAX_SETTLE_WAIT_MS, Math.max(least, newest + SETTLE_MS - this.now()))
-        : 0;
-      const timer = setTimeout(() => {
-        this.timers.delete(timer);
+    for (const batch of batches.values()) {
+      this.later(batch, CONTEXT_SETTLE_MS, () => {
         this.queue = this.queue.then(() => this.processBatch(batch));
-      }, wait);
-      this.timers.add(timer);
+      });
     }
+  }
+
+  // Runs `look` once the ring should hold all of the clips, `least` ms from now or more.
+  private later(clips: readonly ClipRow[], least: number, look: () => unknown): void {
+    const newest = Math.max(...clips.map((c) => Date.parse(c.captured_at)));
+    const wait = this.settle
+      ? Math.min(MAX_SETTLE_WAIT_MS, Math.max(least, newest + SETTLE_MS - this.now()))
+      : 0;
+    const timer = setTimeout(() => {
+      this.timers.delete(timer);
+      look();
+    }, wait);
+    this.timers.add(timer);
   }
 
   /** Looks at one clip on its own. */
@@ -282,7 +299,8 @@ export class Prewake {
   private async look(clip: ClipRow, runs: DecodedRun[]): Promise<PrewakeStatus> {
     const log = this.log.child({ device_id: clip.device_id, clip: clip.id });
     const fired = clip.capture_reason === "fired";
-    if (!fired && !this.contexts.wanted(clip)) return "not_wanted";
+    const recording = this.contexts.wanted(clip);
+    if (!fired && !recording) return "not_wanted";
     if (this.stopped) return "paused";
     if (openPause(this.db)) {
       this.contexts.skip(clip, "paused");
@@ -305,7 +323,7 @@ export class Prewake {
     const around = firedAt - clipMs / 2;
     // Why the ring lacks a clip.
     const missing = () => (access.connected ? "gap" : "stream_down");
-    if (!fired && !runs.some((r) => holds(r, around)) && !access.ring.holds(around)) {
+    if (!fired && access.ring.runAt(around) === null) {
       const age = this.now() - firedAt;
       if (age > access.ring.seconds * 1000 + TOO_OLD_MARGIN_MS) {
         clipPcm.fill(0);
@@ -316,7 +334,9 @@ export class Prewake {
 
     let whole: DecodedRun | null;
     try {
-      whole = decodeRun(access, access.config, around, runs);
+      whole = recording
+        ? sharedRun(access, access.config, around, runs)
+        : searchRun(access, access.config, around, clipMs, runs);
     } catch (error) {
       clipPcm.fill(0);
       if (!(error instanceof AacDecodeError)) throw error;
@@ -355,7 +375,11 @@ export class Prewake {
         return "alignment_failed";
       }
       const clipStart = view.from + aligned.offset;
-      await this.contexts.save(clip, whole.pcm, clipStart, clipStart + clipPcm.length, alignment);
+      const stretch = {
+        startMs: whole.startWallMs + DECODER_WARMUP_SAMPLES / PER_MS,
+        pcm: whole.pcm,
+      };
+      await this.contexts.save(clip, stretch, clipStart, clipStart + clipPcm.length, alignment);
       if (!fired) return "context_only";
       // The WAV starts where whole milliseconds before the trigger begin, so
       // every time the worker and the parent exchange is an exact sample.
@@ -641,34 +665,66 @@ function holds(run: DecodedRun, atMs: number): boolean {
   return run.startWallMs <= atMs && atMs < run.endWallMs;
 }
 
-// The contiguous run that holds the moment `aroundMs` (on the parent's
-// clock, which may be off), or the newest run when none does, decoded once
-// per batch. Null when the ring is empty.
-function decodeRun(
+// The run a clip is looked for in: the one that holds the moment `aroundMs`
+// (on the parent's clock, which may be off), or the newest when none does.
+
+// All of it, decoded once for the clips of a batch. Null when the ring is
+// empty. Runs are told apart by the ring's own ids, never by their times: a
+// short reconnect leaves two that are closer than the clocks can be trusted.
+function sharedRun(
   access: RingAccess,
   config: Uint8Array,
   aroundMs: number,
   runs: DecodedRun[],
 ): DecodedRun | null {
-  const all = (access.ring.seconds + 1) * 1000;
-  const known = runs.find((r) => holds(r, aroundMs));
+  const { ring } = access;
+  const at = ring.runAt(aroundMs);
+  const id = at ?? ring.newestRun();
+  const known = runs.find((r) => r.ring === ring && r.runId === id);
   if (known) return known;
-  let snapshot: RingSnapshot | null = access.ring.snapshotContiguous(aroundMs, all, all);
+  const all = (ring.seconds + 1) * 1000;
+  const moment = at === null ? ring.newestWallMs() : aroundMs;
+  return decodeRun(
+    ring,
+    moment === null ? null : ring.snapshotContiguous(moment, all, all),
+    config,
+    runs,
+  );
+}
+
+// Only the part of it the search for missed wake words needs.
+function searchRun(
+  access: RingAccess,
+  config: Uint8Array,
+  aroundMs: number,
+  clipMs: number,
+  runs: DecodedRun[],
+): DecodedRun | null {
+  const { ring } = access;
+  const before = access.preRollSeconds * 1000 + clipMs + SLACK_MS;
+  let snapshot = ring.snapshotContiguous(aroundMs, before, clipMs + SLACK_MS);
   if (!snapshot) {
-    const newest = access.ring.newestWallMs();
-    if (newest === null) return null;
-    // More audio arrives while a batch is looked at: a run decoded moments
-    // ago is still the newest.
-    const last = runs.find((r) => r.startWallMs <= newest && newest < r.endWallMs + SLACK_MS);
-    if (last) return last;
-    snapshot = access.ring.snapshotContiguous(newest, all, 0);
-    if (!snapshot) return null;
+    const newest = ring.newestWallMs();
+    if (newest !== null) snapshot = ring.snapshotContiguous(newest, before + SLACK_MS, 0);
   }
+  return decodeRun(ring, snapshot, config, runs);
+}
+
+// Decodes a snapshot into `runs`, whose owner zeroes it.
+function decodeRun(
+  ring: RtspRing,
+  snapshot: RingSnapshot | null,
+  config: Uint8Array,
+  runs: DecodedRun[],
+): DecodedRun | null {
+  if (!snapshot) return null;
   try {
     checkAudioConfig(config);
     const adts = toAdts(snapshot.units, config);
     try {
       const run = {
+        ring,
+        runId: snapshot.runId,
         startWallMs: snapshot.startWallMs,
         endWallMs: snapshot.endWallMs,
         deviceStartWallMs: snapshot.deviceStartWallMs,

@@ -35,9 +35,11 @@ async function setup(
     context?: 0 | 1;
     frames?: number;
     /** No unit from here to there. */ gap?: number;
+    /** How far the device's clock runs ahead of the parent's, in ms. */ skew?: number;
   } = {},
 ) {
   let now = END + 3000;
+  const skew = options.skew ?? SKEW;
   const units = noiseUnits(speechLikeLevels(FRAMES, 11));
   const ring = new RtspRing(30);
   units.slice(0, options.frames ?? FRAMES).forEach((u, i) => {
@@ -66,7 +68,7 @@ async function setup(
     endMs = END,
     audio: Int16Array = decoded.slice(at(endMs) - 48_000, at(endMs)),
   ): Promise<ClipRow> {
-    return storeClip(t, `clip-${++n}`, kind, endMs + SKEW, encodeWav(audio), now);
+    return storeClip(t, `clip-${++n}`, kind, endMs + skew, encodeWav(audio), now);
   }
   return {
     ...t,
@@ -267,8 +269,8 @@ describe("context recordings", () => {
       const t = await setup();
       const clip = await t.clip("fired");
       // A short pause wholly inside the second after the clip.
-      startPause(t.db, { id: "p1", at: iso(END + SKEW + 300), userId: null });
-      endPause(t.db, iso(END + SKEW + 600));
+      startPause(t.db, { id: "p1", at: iso(END + 300), userId: null });
+      endPause(t.db, iso(END + 600));
       expect(await reason(t, clip)).toBe("paused");
       const open = await setup();
       const other = await open.clip("near_miss");
@@ -296,6 +298,91 @@ describe("context recordings", () => {
       expect(full.context(next)?.reason).toBe("error");
       expect(full.contextBlobs()).toEqual([]);
     });
+  });
+
+  // Pauses are stored on the parent's clock; clips carry the device's.
+  test.each([-2000, 0, 3000])(
+    "a pause counts by the parent's clock, with the device's %i ms off",
+    async (skew) => {
+      for (const [from, to, saved] of [
+        [-5400, -5100, true], // just before the 2 s before the clip
+        [-4900, -4800, false],
+        [300, 600, false],
+        [900, 1200, false], // across the end
+        [1100, 1400, true], // just after the second after it
+      ] as const) {
+        const t = await setup({ skew });
+        const clip = await t.clip("fired");
+        startPause(t.db, { id: "p1", at: iso(END + from), userId: null });
+        endPause(t.db, iso(END + to));
+        await t.prewake.process(clip);
+        expect([from, t.context(clip)?.reason]).toEqual([from, saved ? null : "paused"]);
+        expect(t.contextBlobs()).toHaveLength(saved ? 1 : 0);
+      }
+    },
+  );
+
+  // The device's clock is 4 s ahead, so neither run holds the second clip's
+  // time and it has to be looked for in the newest one.
+  test.each([1, 0] as const)(
+    "two wakes either side of a short reconnect are both found (context recordings %i)",
+    async (context) => {
+      const t = await setup({ context, skew: 4000, frames: 320 }); // 20.48 s
+      const second = t.units.slice(320, 405); // 5.44 s, after half a second of nothing
+      t.ring.breakRun();
+      second.forEach((u, i) => {
+        t.ring.push(u, (400 + i) * 1024, T0 + 20_980 + i * 64);
+      });
+      const pcm2 = decodeAdts(toAdts(second, CONFIG)).pcm;
+      const end = (5400 - 128) * 16;
+      const clips = [
+        await t.clip("fired", T0 + 15_000),
+        await t.clip("fired", T0 + 20_980 + 5400, pcm2.slice(end - 48_000, end)),
+      ];
+      t.prewake.handleClips(clips);
+      for (let i = 0; i < 200 && t.prewake.size < 2; i++) await Bun.sleep(5);
+      expect(t.prewake.size).toBe(2);
+      expect(clips.map((c) => t.context(c)?.reason)).toEqual(
+        context ? [null, null] : [undefined, undefined],
+      );
+    },
+  );
+
+  test("a ring replaced while a burst is looked at is not mistaken for the old one", async () => {
+    const t = await setup();
+    const units = noiseUnits(speechLikeLevels(FRAMES, 12));
+    const other = new RtspRing(30);
+    units.forEach((u, i) => {
+      other.push(u, i * 1024, T0 + i * 64);
+    });
+    const audio = decodeAdts(toAdts(units, CONFIG)).pcm.slice(t.at(END) - 48_000, t.at(END));
+    const clips = [await t.clip("near_miss", END - 9000), await t.clip("near_miss", END, audio)];
+    const save = t.contexts.save.bind(t.contexts);
+    spyOn(t.contexts, "save").mockImplementation(async (...args) => {
+      await save(...args);
+      t.access.ring = other;
+    });
+    t.prewake.handleClips(clips);
+    for (let i = 0; i < 200 && clips.some((c) => !t.context(c)); i++) await Bun.sleep(5);
+    expect(clips.map((c) => t.context(c)?.reason)).toEqual([null, null]);
+  });
+
+  test("off: each wake word reads the ring once, for the pre-roll and slack only, as before", async () => {
+    const t = await setup({ context: 0 });
+    const look = spyOn(t.ring, "snapshotContiguous");
+    t.prewake.handleClips([
+      await t.clip("fired", END - 9000),
+      await t.clip("near_miss", END - 4000),
+      await t.clip("fired", END),
+    ]);
+    for (let i = 0; i < 200 && t.prewake.size < 2; i++) await Bun.sleep(5);
+    expect(t.prewake.size).toBe(2);
+    // The clip's middle on the device's clock; 30 s + 3 s + 6 s before, 3 s + 6 s after.
+    const middle = END + SKEW - 1500;
+    expect(look.mock.calls).toEqual([
+      [middle - 9000, 39_000, 9000],
+      [middle, 39_000, 9000],
+    ]);
   });
 
   test("turning it off, or deleting the clip, while the file is written leaves nothing", async () => {
@@ -426,6 +513,11 @@ describe("context recordings over the API", () => {
 
     expect((await t.request(`/api/v1/clips/${failed.id}/context/audio`)).status).toBe(404);
     expect((await t.request("/api/v1/clips/nope/context/audio")).status).toBe(404);
+    // A file lost from the disk is not found, not a server error.
+    t.blobs.remove(of(saved).audioSha256);
+    expect((await t.request(url)).status).toBe(404);
+    t.blobs.remove(saved.audio_sha256);
+    expect((await t.request(`/api/v1/clips/${saved.id}/audio`)).status).toBe(404);
     t.signOutLocally();
     expect((await t.request(url)).status).toBe(401);
     expect((await t.request(`/api/v1/clips/${saved.id}/audio`)).status).toBe(401);

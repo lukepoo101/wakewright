@@ -69,6 +69,8 @@ anyone in the room, including guests and children.
     played and downloaded by anyone who can open the clip.
   - No judge, local or cloud, receives them.
   - Nothing is stored for audio from a time when collection was paused.
+  - Changing the tablet's address or RTSP port turns them off, so the choice
+    never moves to another device by itself.
   - A recording is deleted with its clip, within the hour. Turning the
     setting off stops new ones and keeps those already stored. Backups made
     before keep their copy.

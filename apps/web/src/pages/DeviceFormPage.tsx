@@ -215,6 +215,7 @@ function DeviceForm({ device }: { device?: Device }) {
             value={address}
             onChange={(e) => {
               setAddress(e.target.value);
+              setContext(false); // chosen for the stream at the old address
               setResult(null); // the last test no longer applies
             }}
             hint={
@@ -284,6 +285,7 @@ function DeviceForm({ device }: { device?: Device }) {
                   value={rtspPort}
                   onChange={(e) => {
                     setRtspPort(e.target.value);
+                    setContext(false); // chosen for the stream at the old port
                     rtspChanged();
                   }}
                   hint="The camera stream's port in Kiosk Satellite (8554 unless you changed it). The host is always the device's address above."

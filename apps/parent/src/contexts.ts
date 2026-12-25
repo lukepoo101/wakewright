@@ -39,6 +39,13 @@ export interface MatchScore {
   peakRatio: number;
 }
 
+/** One unbroken stretch of the stream, decoded. */
+export interface Stretch {
+  /** The parent's clock (ms) at its first sample. */
+  startMs: number;
+  pcm: Int16Array;
+}
+
 export class ContextRecordings {
   private readonly db: Database;
   private readonly blobs: BlobStore;
@@ -104,12 +111,13 @@ export class ContextRecordings {
 
   /**
    * Cuts and stores the context of a clip found at samples
-   * [clipStart, clipEnd) of `run`, one unbroken stretch of the stream.
+   * [clipStart, clipEnd) of `run`. Pauses are on the parent's clock, so the
+   * recording's times come from the run, never from the clip's timestamp.
    * Never throws: the pre-wake search goes on whatever happens here.
    */
   async save(
     clip: ClipRow,
-    run: Int16Array,
+    run: Stretch,
     clipStart: number,
     clipEnd: number,
     match: MatchScore,
@@ -118,15 +126,14 @@ export class ContextRecordings {
       if (!this.wanted(clip)) return;
       if (clipStart < BEFORE) return this.skip(clip, "gap", match);
       const from = clipStart - BEFORE;
-      const to = Math.min(run.length, clipEnd + AFTER);
-      const at = Date.parse(clip.captured_at);
+      const to = Math.min(run.pcm.length, clipEnd + AFTER);
       const ms = (samples: number) => (samples * 1000) / RATE;
-      const starts = new Date(at - ms(clipEnd - from)).toISOString();
-      const ends = new Date(at + ms(to - clipEnd)).toISOString();
+      const starts = new Date(run.startMs + ms(from)).toISOString();
+      const ends = new Date(run.startMs + ms(to)).toISOString();
       const paused = () => openPause(this.db) !== null || pausedBetween(this.db, starts, ends);
       if (paused()) return this.skip(clip, "paused", match);
 
-      const wav = encodeWav(run.subarray(from, to));
+      const wav = encodeWav(run.pcm.subarray(from, to));
       const sha256 = this.blobs.hash(wav);
       this.writing.add(sha256);
       let stored = false;

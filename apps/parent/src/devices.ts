@@ -35,7 +35,7 @@ export interface RtspSettingsInput {
   password?: string;
   preRollSeconds: number;
   tlsFingerprintSha256: string | null;
-  /** Leave out to keep the stored choice. */
+  /** Leave out to keep the stored choice; a new address or port turns it off. */
   contextRecordings?: boolean;
 }
 

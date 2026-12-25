@@ -28,15 +28,18 @@ the household from the one ADR 0022 made, so it needs its own switch.
   AAC; the price is that the recording is lossy, so it is always labelled
   `rtsp_aac_32k` and must not be mixed unlabelled with `device_pcm` clips.
 - **Off by default, per device, and only with the ring on.** Turning the ring
-  off, forgetting its settings or moving the device to a new address turns
-  it off too, so it never comes back on by itself.
+  off, forgetting its settings, or a new address or RTSP port turns it off
+  too, unless the same request turns it on: it never comes back on by itself,
+  or follows a device to a stream it was not chosen for.
 - **Fired clips and near misses.** Near misses are matched for their
   recording only; they are never searched for missed wake words. Pre-wake
   misses get none.
 - **Matched or nothing.** The place comes from ADR 0022's waveform match,
   with the same thresholds, never from the clocks. All of the 2 s before
   must be there, unbroken. After the clip, whatever unbroken audio exists is
-  kept, up to 1 s, and its real length is stored.
+  kept, up to 1 s, and its real length is stored. Whether it overlaps a pause
+  is decided on the parent's clock, from the matched audio's place in the
+  ring, because pauses are kept on that clock and the device's may be off.
 - **A reason when there is none.** `clip_contexts` holds at most one row per
   clip, written once: the recording (file hash, where the clip starts and
   ends in samples, total length, match score) or a reason.
@@ -57,7 +60,8 @@ the household from the one ADR 0022 made, so it needs its own switch.
   search. A failure to store it never stops the search.
 - **One decode for a burst.** The clips one poll stored are handled
   together, 2 to 10 s later, and each unbroken stretch of the ring is decoded
-  once for all of them.
+  once for all of them. With the setting off, the search for missed wake
+  words reads and decodes exactly what it did before.
 - **It goes with its clip.** The row is deleted by the database with the clip
   (`ON DELETE CASCADE`). The file is deleted by a clean-up that runs at
   start-up and every hour and looks only at blobs of the class
@@ -87,14 +91,22 @@ the household from the one ADR 0022 made, so it needs its own switch.
 0.6.0 refuses to start on schema 10. Either restore the
 `pre-migrate-v9-…sqlite3` copy Wakewright writes to `backups/` before it
 migrates, which loses everything collected since, or keep everything but the
-context recordings. For that, stop Wakewright, delete the files of
-`SELECT sha256 FROM blobs WHERE privacy_class = 'audio_context'`, then run
-this and start 0.6.0:
+context recordings. For that, stop Wakewright and delete the files of these
+blobs (`blobs/sha256/ab/cd/<sha256>`):
+
+```sql
+SELECT sha256 FROM blobs WHERE privacy_class = 'audio_context'
+  AND NOT EXISTS (SELECT 1 FROM clips WHERE audio_sha256 = blobs.sha256);
+```
+
+Then run this and start 0.6.0:
 
 ```sql
 BEGIN;
 DROP TABLE clip_contexts;
-DELETE FROM blobs WHERE privacy_class = 'audio_context';
+DELETE FROM blobs WHERE privacy_class = 'audio_context'
+  AND NOT EXISTS (SELECT 1 FROM clips WHERE audio_sha256 = blobs.sha256);
+UPDATE blobs SET privacy_class = 'audio' WHERE privacy_class = 'audio_context';
 ALTER TABLE devices DROP COLUMN rtsp_context;
 PRAGMA user_version = 9;
 COMMIT;

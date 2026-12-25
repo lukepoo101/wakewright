@@ -533,15 +533,40 @@ describe("0010: context recordings", () => {
     db.run(saved);
     expect(() => migrate(db, { list: old })).toThrow(/newer than this build knows/);
 
-    const adr = await Bun.file(
-      join(import.meta.dir, "../../../docs/adr/0023-context-recordings.md"),
-    ).text();
-    const sql = /```sql\n([\s\S]*?)```/.exec(adr)?.[1];
-    db.run(sql as string);
+    const [files, rollback] = await adrSql();
+    expect(db.query(files).all()).toEqual([{ sha256: "cc" }]);
+    db.run(rollback);
     expect(dump(db)).toEqual(before);
     expect(db.query("PRAGMA foreign_key_check").all()).toEqual([]);
     expect(migrate(db, { list: old })).toEqual({ from: 9, to: 9 });
     // And forward again later.
     expect(migrate(db)).toMatchObject({ from: 9, to: 10 });
   });
+
+  test("the way back keeps a recording's file that is also a clip's own audio", async () => {
+    const db = v9Database();
+    migrate(db);
+    db.run(contextBlob);
+    db.run(saved);
+    db.run("UPDATE clips SET audio_sha256 = 'cc' WHERE id = 'c1'");
+    const clips = db.query("SELECT * FROM clips ORDER BY id").all();
+    const [files, rollback] = await adrSql();
+    expect(db.query(files).all()).toEqual([]);
+    db.run(rollback);
+    expect(db.query("SELECT * FROM clips ORDER BY id").all()).toEqual(clips);
+    expect(db.query("SELECT privacy_class FROM blobs WHERE sha256 = 'cc'").all()).toEqual([
+      { privacy_class: "audio" },
+    ]);
+    expect(db.query("PRAGMA foreign_key_check").all()).toEqual([]);
+  });
+
+  /** The ADR's two SQL blocks: which files to delete, then the way back. */
+  async function adrSql(): Promise<[string, string]> {
+    const adr = await Bun.file(
+      join(import.meta.dir, "../../../docs/adr/0023-context-recordings.md"),
+    ).text();
+    const blocks = [...adr.matchAll(/```sql\n([\s\S]*?)```/g)].map((m) => m[1] as string);
+    expect(blocks).toHaveLength(2);
+    return blocks as [string, string];
+  }
 });
