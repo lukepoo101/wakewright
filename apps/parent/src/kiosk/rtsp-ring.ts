@@ -234,6 +234,24 @@ export class RtspRing {
     };
   }
 
+  /** Whether one unbroken run holds the moment (parent wall clock). */
+  holds(atWallMs: number): boolean {
+    let runId = -1;
+    let start = 0;
+    let end = 0;
+    for (let n = 0; n < this.count; n++) {
+      const i = this.index(n);
+      const at = this.wallOf(i);
+      if (this.runOf[i] !== runId) {
+        runId = this.runOf[i] ?? 0;
+        start = at;
+      }
+      end = at + FRAME_MS;
+      if (start <= atWallMs && atWallMs < end) return true;
+    }
+    return false;
+  }
+
   /** Zeroes every byte and forgets every unit and run. */
   clear(): void {
     this.bytes.fill(0);

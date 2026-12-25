@@ -41,11 +41,11 @@ async function setup(
 }
 
 describe("collector", () => {
-  test("hands the fired clips to the slicer once the whole poll is stored", async () => {
+  test("hands the new clips on together once the whole poll is stored", async () => {
     let now = NOW;
     const fake = createFakeKiosk({ now: () => now });
     const parts = await testParts({ fetch: fake.fetch, now: () => now });
-    const seen: { fired: string[]; storedThen: number }[] = [];
+    const seen: { kinds: string[]; storedThen: number }[] = [];
     const collector = new Collector({
       db: parts.db,
       blobs: parts.blobs,
@@ -53,9 +53,9 @@ describe("collector", () => {
       log: quietLog,
       intervalMs: 10_000,
       now: () => now,
-      onFired: (clips) =>
+      onClips: (clips) =>
         seen.push({
-          fired: clips.map((c) => c.capture_reason),
+          kinds: clips.map((c) => c.capture_reason),
           storedThen:
             parts.db.query<{ n: number }, []>("SELECT count(*) AS n FROM clips").get()?.n ?? 0,
         }),
@@ -67,8 +67,17 @@ describe("collector", () => {
       password: "dev",
     });
     await collector.pollDevice(id);
-    // Every clip of the poll (near misses included) was stored first.
-    expect(seen).toEqual([{ fired: ["fired", "fired", "fired", "fired"], storedThen: 6 }]);
+    // Every clip of the poll was stored first.
+    expect(seen).toHaveLength(1);
+    expect(seen[0]?.storedThen).toBe(6);
+    expect(seen[0]?.kinds.toSorted()).toEqual([
+      "fired",
+      "fired",
+      "fired",
+      "fired",
+      "near_miss",
+      "near_miss",
+    ]);
     now += 1000;
     await collector.pollDevice(id);
     expect(seen).toHaveLength(1); // nothing new: not called

@@ -14,6 +14,7 @@ import { Collector } from "./ingest.ts";
 import { Judges } from "./judges.ts";
 import { Judging } from "./judging.ts";
 import { RtspManager } from "./kiosk/rtsp-manager.ts";
+import { ContextRecordings } from "./contexts.ts";
 import { Prewake } from "./prewake.ts";
 import { openPause } from "./db/collection.ts";
 import { CollectionSessions } from "./sessions.ts";
@@ -77,9 +78,11 @@ export async function boot(config: Config, log: Logger): Promise<Booted> {
     log: log.child({ component: "rtsp" }),
     paused: () => openPause(db) !== null,
   });
+  const contexts = new ContextRecordings({ db, blobs, log });
   const prewake = new Prewake({
     db,
     blobs,
+    contexts,
     rings: rtsp,
     log,
     fuzzy: config.prewake.fuzzyMatch,
@@ -96,7 +99,7 @@ export async function boot(config: Config, log: Logger): Promise<Booted> {
     log,
     intervalMs: config.collector.intervalMs,
     onStored: () => judging.notify(),
-    onFired: (clips) => prewake.handleFired(clips),
+    onClips: (clips) => prewake.handleClips(clips),
   });
 
   const sessions = new CollectionSessions({
@@ -125,6 +128,7 @@ export async function boot(config: Config, log: Logger): Promise<Booted> {
 
   // Sessions first: one left open by the last run is restored at once.
   sessions.start();
+  contexts.start();
   collector.start();
   rtsp.start();
   const backups = Bun.cron("30 3 * * *", () => {
@@ -152,6 +156,7 @@ export async function boot(config: Config, log: Logger): Promise<Booted> {
     async stop() {
       rtsp.stop();
       prewake.stop();
+      contexts.stop();
       judging.close();
       backups.stop();
       await sessions.stop();

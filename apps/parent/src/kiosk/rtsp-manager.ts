@@ -23,7 +23,8 @@ import { RtspRing } from "./rtsp-ring.ts";
 //   camera starts) is retried with backoff, 2 s doubling to 2 minutes; a
 //   failure the user has to fix (password, certificate, no audio track)
 //   waits at least a minute between tries. The ring keeps what it holds
-//   across a reconnect, as a separate run.
+//   across a reconnect, as a separate run, until no clip can match it any
+//   more: STALE_MS after the last audio came, it is zeroed.
 // - Nothing from the stream is logged or stored.
 // - Whenever a device's feed stops, `onFeedStopped` listeners hear of it, so
 //   the pre-wake slicer drops what it holds for that device (prewake.ts).
@@ -45,6 +46,13 @@ const MIN_BACKOFF_MS = 2000;
 const MAX_BACKOFF_MS = 2 * 60_000;
 /** After this long connected, the next drop starts the backoff again. */
 const STABLE_MS = 60_000;
+/**
+ * Audio is dropped once nothing newer has come for this long: the stream is
+ * down, or the tablet's microphone is in use elsewhere. Until then a clip
+ * collected late (polls back off for up to 5 minutes) can still match it.
+ */
+export const STALE_MS = 6 * 60_000;
+const STALE_CHECK_MS = 30_000;
 const USER_FIX_BACKOFF_MS = 60_000;
 const USER_FIX_CODES = new Set([
   "auth_failed",
@@ -93,18 +101,28 @@ export interface RingAccess {
   /** Null until the first connection described the stream. */
   config: Uint8Array | null;
   preRollSeconds: number;
+  /** Whether the stream is connected now; the ring can still hold audio when not. */
+  connected: boolean;
 }
 
 export class RtspManager {
   private readonly feeds = new Map<string, Feed>();
   private readonly stopListeners = new Set<(deviceId: string) => void>();
   private stopped = false;
+  private staleTimer: ReturnType<typeof setInterval> | null = null;
 
   constructor(private readonly options: RtspManagerOptions) {}
 
   /** Connects every device that has the ring turned on (unless paused). */
   start(): void {
     this.sync();
+    this.staleTimer ??= setInterval(() => this.dropStale(), STALE_CHECK_MS);
+    this.staleTimer.unref?.();
+  }
+
+  /** Zeroes every ring whose newest audio is too old for any clip to match. */
+  dropStale(): void {
+    for (const feed of this.feeds.values()) feed.dropStale();
   }
 
   /**
@@ -155,7 +173,12 @@ export class RtspManager {
   access(deviceId: string): RingAccess | null {
     const feed = this.feeds.get(deviceId);
     return feed
-      ? { ring: feed.ring, config: feed.config, preRollSeconds: feed.preRollSeconds }
+      ? {
+          ring: feed.ring,
+          config: feed.config,
+          preRollSeconds: feed.preRollSeconds,
+          connected: feed.status().state === "connected",
+        }
       : null;
   }
 
@@ -172,6 +195,7 @@ export class RtspManager {
   /** Closes every connection and zeroes every ring. */
   stop(): void {
     this.stopped = true;
+    if (this.staleTimer) clearInterval(this.staleTimer);
     for (const [id, feed] of this.feeds) {
       feed.stop();
       this.stoppedFeed(id);
@@ -236,6 +260,13 @@ class Feed {
     this.wake?.();
     this.state = "off";
     this.connectedSince = null;
+  }
+
+  dropStale(): void {
+    const newest = this.ring.newestWallMs();
+    if (newest === null || this.now() - newest < STALE_MS) return;
+    this.ring.clear();
+    this.log.info("dropped old pre-wake audio: nothing new has come from the stream");
   }
 
   private async run(): Promise<void> {

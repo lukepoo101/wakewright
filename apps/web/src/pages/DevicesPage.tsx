@@ -186,6 +186,12 @@ function DeviceCard({ device }: { device: Device }) {
                   {rtspStatusText(device.rtspStatus)}
                 </span>
               </dd>
+              <dt>Context recordings</dt>
+              <dd>
+                {device.rtsp.contextRecordings
+                  ? "On · saves the seconds around each new clip"
+                  : "Off"}
+              </dd>
             </>
           )}
           <dt>Clips</dt>

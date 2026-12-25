@@ -13,7 +13,8 @@ import { testApi } from "./helpers.ts";
 // and the results becoming pre-wake miss clips the judges then get.
 
 const CONFIG = Uint8Array.of(0x14, 0x08);
-const T0 = Date.parse("2026-12-10T12:00:00.000Z");
+// Recent, because the summary counts the last 24 hours of the real clock.
+const T0 = Date.now() - 60_000;
 const FIRED = T0 + 35_000;
 const TOKEN = "declared-token-of-slicer-0123456789";
 const OTHER = "declared-token-of-other-0123456789";
@@ -47,7 +48,10 @@ async function setup() {
   const t = await testApi({
     now: () => now,
     declared: [declared("slicer", TOKEN), declared("other", OTHER, ["openwakeword"])],
-    rings: { access: (id) => (id === "d1" ? { ring, config: CONFIG, preRollSeconds: 30 } : null) },
+    rings: {
+      access: (id) =>
+        id === "d1" ? { ring, config: CONFIG, preRollSeconds: 30, connected: true } : null,
+    },
   });
   await t.setUp();
   t.db.run(

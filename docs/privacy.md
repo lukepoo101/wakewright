@@ -42,9 +42,10 @@ anyone in the room, including guests and children.
     needs the stream's username and password.
   - Wakewright takes only the audio. It holds the last 30 to 80 seconds in
     memory, so it can later look for wake words the tablet missed.
-  - That audio is never written to disk. It is dropped at once when you
-    pause collection, turn the buffer off, remove the device or stop
-    Wakewright.
+  - That audio is never written to disk, except for the slices and context
+    recordings below. It is dropped at once when you pause collection, turn
+    the buffer off, remove the device or stop Wakewright, and when nothing
+    new has come from the stream for 6 minutes.
   - After a wake word, the audio before it is decoded and handed, from
     memory, to one worker that runs the `stt` judge. The worker keeps it
     in memory, never logs it or what it heard, and sends back only times.
@@ -55,6 +56,22 @@ anyone in the room, including guests and children.
     to the wake it came before, and is judged and deleted like any other.
   - While connected, Kiosk Satellite keeps the tablet's camera running.
     Wakewright receives no video, but tell the people in the room.
+- **Context recordings save what people say after a wake word.** They are
+  off unless you turn them on for a device, and need the pre-wake buffer
+  ([ADR 0023](adr/0023-context-recordings.md)).
+  - When on, each new wake word and near miss is stored a second time with
+    2 seconds before it and up to 1 second after it.
+  - **That second is the start of the command**, such as the first words
+    after the wake word. It can also hold other people's speech, the
+    television or a visitor. Near misses happen when nobody meant to talk
+    to the tablet, and they are recorded the same way.
+  - They are written to the data volume, and so to its backups. They can be
+    played and downloaded by anyone who can open the clip.
+  - No judge, local or cloud, receives them.
+  - Nothing is stored for audio from a time when collection was paused.
+  - A recording is deleted with its clip, within the hour. Turning the
+    setting off stops new ones and keeps those already stored. Backups made
+    before keep their copy.
 - **Behind a login.** The web UI and every clip need the admin account,
   or, with `WAKEWRIGHT__AUTH__MODE=none`, the sign-in of the reverse proxy
   in front of it.
@@ -76,5 +93,7 @@ Text you can show the household:
 > make the wake word work better. (If you set up a cloud judge, say which
 > service also receives them. If the pre-wake buffer is on, say that the
 > tablet's camera stays on and that up to the last minute of audio is held
-> in memory, never saved.) They are kept until someone deletes them.
+> in memory. If context recordings are on, say that each recording also has
+> the 2 seconds before and the second after, so it can hold the start of
+> what you ask for and what other people were saying.) They are kept until someone deletes them.
 > Recording can be paused at any time.

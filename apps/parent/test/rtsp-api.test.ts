@@ -3,6 +3,7 @@ import { createFakeKiosk } from "@wakewright/fake-kiosk";
 import { createFakeRtsp, type FakeRtsp } from "@wakewright/fake-kiosk/rtsp";
 import { makeCertificate, type TestCertificate } from "@wakewright/fake-kiosk/tls";
 import { getDevice } from "../src/db/devices.ts";
+import { STALE_MS } from "../src/kiosk/rtsp-manager.ts";
 import { createLogger } from "../src/log.ts";
 import { testApi } from "./helpers.ts";
 
@@ -39,7 +40,9 @@ async function setUp() {
   const port = await camera.listen();
   const lines: string[] = [];
   const kiosk = createFakeKiosk();
+  let ahead = 0;
   const t = await testApi({
+    ringNow: () => Date.now() + ahead,
     fetch: kiosk.fetch,
     log: createLogger("debug", {}, (line) => lines.push(line)),
   });
@@ -73,7 +76,10 @@ async function setUp() {
   };
   const pause = (paused: boolean) =>
     t.request("/api/v1/collection", { method: "PUT", json: { paused } });
-  return { t, camera, cert, port, lines, rtsp, add, device, patch, pause, state };
+  const advance = (ms: number) => {
+    ahead += ms;
+  };
+  return { t, camera, cert, port, lines, rtsp, add, device, patch, pause, state, advance };
 }
 
 describe("pre-wake ring settings", () => {
@@ -103,8 +109,11 @@ describe("pre-wake ring settings", () => {
       passwordSet: true,
       preRollSeconds: 30,
       tlsFingerprintSha256: s.cert.fingerprintSha256,
+      contextRecordings: false,
     });
     await until(() => s.camera.playing === 1);
+    // Logged just after the camera starts to play.
+    await until(() => s.lines.some((l) => l.includes("pre-wake audio connected")));
 
     const secrets = s.t.db
       .query<{ kind: string; ciphertext: Uint8Array }, []>("SELECT kind, ciphertext FROM secrets")
@@ -120,7 +129,6 @@ describe("pre-wake ring settings", () => {
       s.lines.join("\n"),
     ].join("\n");
     expect(everything).not.toContain(RTSP_PASSWORD);
-    expect(s.lines.some((l) => l.includes("pre-wake audio connected"))).toBe(true);
   });
 
   test("checks the settings: password needed to turn on, ranges, fingerprint, username", async () => {
@@ -166,6 +174,28 @@ describe("pre-wake ring settings", () => {
     const forgotten = await (await s.patch(body.id, { rtsp: null })).json();
     expect(forgotten.rtsp).toBeNull();
     expect(kinds()).toEqual(["device_password"]);
+  });
+});
+
+describe("the context recordings setting", () => {
+  test("is kept when left out, reconnects nothing, and goes off with the ring", async () => {
+    const s = await setUp();
+    const { body } = await s.add();
+    await until(() => s.camera.playing === 1);
+    const ring = s.t.rtsp.ring(body.id);
+    const set = async (over: object) =>
+      (await (await s.patch(body.id, { rtsp: s.rtsp({ password: undefined, ...over }) })).json())
+        .rtsp.contextRecordings;
+    expect(await set({ contextRecordings: true })).toBe(true);
+    expect(await set({})).toBe(true);
+    expect(s.t.rtsp.ring(body.id)).toBe(ring);
+    // Off with the ring, and not back on with it.
+    expect(await set({ enabled: false, contextRecordings: true })).toBe(false);
+    expect(await set({ enabled: true })).toBe(false);
+    // Nor kept across a new host, whose stream it was not chosen for.
+    expect(await set({ contextRecordings: true })).toBe(true);
+    await s.patch(body.id, { baseUrl: "http://localhost:2324" });
+    expect(getDevice(s.t.db, body.id)?.rtsp_context).toBe(0);
   });
 });
 
@@ -389,6 +419,24 @@ describe("the ring's lifecycle", () => {
     expect(s.t.rtsp.ring(body.id)).toBe(ring);
     expect(ring?.runCount).toBe(2);
     expect((await s.device(body.id)).rtspStatus.state).toBe("connected");
+  });
+
+  test("audio no clip can match any more is zeroed when nothing new comes", async () => {
+    const s = await setUp();
+    const { body } = await s.add();
+    await until(() => s.camera.playing === 1);
+    s.camera.sendFrames(30);
+    const ring = s.t.rtsp.ring(body.id);
+    await until(() => (ring?.frames ?? 0) === 30);
+    s.t.rtsp.dropStale();
+    expect(ring?.frames).toBe(30);
+    s.advance(STALE_MS + 5000);
+    s.t.rtsp.dropStale();
+    expect(ring?.isZeroed()).toBe(true);
+    // The same connection carries on filling it.
+    s.camera.sendFrames(5);
+    await until(() => (ring?.frames ?? 0) === 5);
+    expect(s.t.rtsp.ring(body.id)).toBe(ring);
   });
 
   test("a failure is reported and retried without affecting clip polling", async () => {

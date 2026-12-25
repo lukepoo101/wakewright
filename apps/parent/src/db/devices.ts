@@ -28,6 +28,8 @@ export interface DeviceRow {
   rtsp_secret_id: string | null;
   rtsp_pre_roll_seconds: number | null;
   rtsp_tls_sha256: string | null;
+  /** Store context recordings (ADR 0023); only ever 1 while the ring is on. */
+  rtsp_context: 0 | 1;
 }
 
 export interface DeviceWithCounts extends DeviceRow {
@@ -101,7 +103,7 @@ export function updateDevice(
 export function removeDevice(db: Database, id: string, at: string): void {
   db.query(
     `UPDATE devices SET removed_at = ?2, secret_id = NULL, updated_at = ?2,
-       rtsp_enabled = 0, rtsp_secret_id = NULL
+       rtsp_enabled = 0, rtsp_secret_id = NULL, rtsp_context = 0
      WHERE id = ?1`,
   ).run(id, at);
 }
@@ -112,6 +114,8 @@ export interface RtspColumns {
   username: string;
   preRollSeconds: number;
   tlsSha256: string | null;
+  /** Store context recordings; null keeps the stored choice. Off when the ring is. */
+  context: boolean | null;
   /** A new password's secret; null keeps the stored one. */
   secretId: string | null;
 }
@@ -122,7 +126,7 @@ export function setDeviceRtsp(db: Database, id: string, rtsp: RtspColumns | null
     db.query(
       `UPDATE devices SET rtsp_enabled = 0, rtsp_port = NULL, rtsp_username = NULL,
          rtsp_secret_id = NULL, rtsp_pre_roll_seconds = NULL, rtsp_tls_sha256 = NULL,
-         updated_at = ?2
+         rtsp_context = 0, updated_at = ?2
        WHERE id = ?1`,
     ).run(id, at);
     return;
@@ -130,7 +134,8 @@ export function setDeviceRtsp(db: Database, id: string, rtsp: RtspColumns | null
   db.query(
     `UPDATE devices SET rtsp_enabled = ?2, rtsp_port = ?3, rtsp_username = ?4,
        rtsp_secret_id = coalesce(?5, rtsp_secret_id), rtsp_pre_roll_seconds = ?6,
-       rtsp_tls_sha256 = ?7, updated_at = ?8
+       rtsp_tls_sha256 = ?7, updated_at = ?8,
+       rtsp_context = CASE WHEN ?2 = 1 THEN coalesce(?9, rtsp_context) ELSE 0 END
      WHERE id = ?1`,
   ).run(
     id,
@@ -141,13 +146,15 @@ export function setDeviceRtsp(db: Database, id: string, rtsp: RtspColumns | null
     rtsp.preRollSeconds,
     rtsp.tlsSha256,
     at,
+    rtsp.context === null ? null : rtsp.context ? 1 : 0,
   );
 }
 
-/** Turns the ring off and drops its password and pin; keeps port, username and pre-roll. */
+/** Turns the ring (and context recordings) off and drops its password and pin; keeps port, username and pre-roll. */
 export function forgetRtspCredentials(db: Database, id: string, at: string): void {
   db.query(
     `UPDATE devices SET rtsp_enabled = 0, rtsp_secret_id = NULL, rtsp_tls_sha256 = NULL,
+       rtsp_context = 0,
        updated_at = ?2
      WHERE id = ?1`,
   ).run(id, at);

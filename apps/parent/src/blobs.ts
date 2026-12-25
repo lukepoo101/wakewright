@@ -28,8 +28,12 @@ export class BlobStore {
     return join(this.root, sha256.slice(0, 2), sha256.slice(2, 4), sha256);
   }
 
+  hash(bytes: Uint8Array): string {
+    return new Bun.CryptoHasher("sha256").update(bytes).digest("hex");
+  }
+
   async put(bytes: Uint8Array): Promise<{ sha256: string; size: number }> {
-    const sha256 = new Bun.CryptoHasher("sha256").update(bytes).digest("hex");
+    const sha256 = this.hash(bytes);
     const final = this.path(sha256);
     if (await exists(final)) return { sha256, size: bytes.length };
 
@@ -44,6 +48,11 @@ export class BlobStore {
     await mkdir(join(this.root, sha256.slice(0, 2), sha256.slice(2, 4)), { recursive: true });
     await rename(temp, final);
     return { sha256, size: bytes.length };
+  }
+
+  /** Deletes a file; one that is not there is fine. */
+  remove(sha256: string): void {
+    rmSync(this.path(sha256), { force: true });
   }
 
   file(sha256: string) {

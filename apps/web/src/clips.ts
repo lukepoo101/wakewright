@@ -108,6 +108,32 @@ export function audioUrl(id: string, download = false): string {
   return `/api/v1/clips/${encodeURIComponent(id)}/audio${download ? "?download=1" : ""}`;
 }
 
+export function contextAudioUrl(id: string, download = false): string {
+  return `/api/v1/clips/${encodeURIComponent(id)}/context/audio${download ? "?download=1" : ""}`;
+}
+
+/** Why a clip has no context recording, in words. */
+export function contextReason(reason: NonNullable<Clip["context"]>["reason"]): string {
+  switch (reason) {
+    case "stream_down":
+      return "The tablet's camera stream was not connected at the time.";
+    case "gap":
+      return "The stream's audio was broken around this clip, or had only just begun.";
+    case "too_old":
+      return "The clip was collected too long after it was recorded.";
+    case "match_failed":
+      return "The clip could not be matched to the stream's audio with certainty.";
+    case "decode_failed":
+      return "The stream's audio could not be decoded.";
+    case "clip_unreadable":
+      return "The clip's own audio could not be read.";
+    case "paused":
+      return "Collection was paused around this clip.";
+    default:
+      return "It could not be stored. The server log says why.";
+  }
+}
+
 export function kindLabel(kind: Clip["kind"]): string {
   return { fired: "Wake word", near_miss: "Near miss", pre_wake_miss: "Pre-wake miss" }[kind];
 }
