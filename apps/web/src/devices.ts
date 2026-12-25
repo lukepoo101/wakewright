@@ -137,6 +137,8 @@ export function streamResetText(
       return `On · last reset ${at}, the stream came back`;
     case "not_helped":
       return `On · last reset ${at} did not help · next one after ${time(reset.nextAllowedAt)} at the earliest`;
+    case "not_switched":
+      return `On · last try ${at}: the tablet did not switch streaming off · next one after ${time(reset.nextAllowedAt)} at the earliest`;
     default:
       return `On · last reset ${at}, result not known`;
   }

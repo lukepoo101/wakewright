@@ -79,7 +79,7 @@ const StreamReset = z
     /** Failed tries to turn streaming on again. */
     attempts: z.number().int(),
     lastError: z.string().nullable(),
-    outcome: z.enum(["worked", "not_helped", "unknown"]).nullable(),
+    outcome: z.enum(["worked", "not_helped", "not_switched", "unknown"]).nullable(),
     nextAllowedAt: z.string(),
   })
   .openapi("StreamReset");
@@ -447,15 +447,16 @@ export function deviceRoutes(deps: DeviceRoutesDeps, guard: MiddlewareHandler<Ap
       const name = input.name ?? device.name;
       if (deviceNameTaken(db, name, device.id)) return c.json(nameTaken(name), 409);
       const baseUrl = input.baseUrl ?? baseUrlOf(device);
-      if (baseUrl !== baseUrlOf(device) && openSessionFor(db, device.id)) {
-        return c.json(
-          inSession(device.name, "Change its address once the session has ended."),
-          409,
-        );
-      }
-      if (baseUrl !== baseUrlOf(device) && resetRestoring(db, device.id)) {
-        return c.json(inReset(device.name), 409);
-      }
+      // A session or a stream reset still has settings to put back at the old address.
+      const moveBlocked = () => {
+        if (baseUrl === baseUrlOf(device)) return null;
+        if (openSessionFor(db, device.id)) {
+          return inSession(device.name, "Change its address once the session has ended.");
+        }
+        return resetRestoring(db, device.id) ? inReset(device.name) : null;
+      };
+      const blocked = moveBlocked();
+      if (blocked) return c.json(blocked, 409);
       const ring: RtspSettingsInput | null | undefined = input.rtsp;
       // A stored RTSP password goes only to the host and port it was saved
       // for: a new host or port needs it entered again.
@@ -470,7 +471,11 @@ export function deviceRoutes(deps: DeviceRoutesDeps, guard: MiddlewareHandler<Ap
         const failed = await mustConnect(baseUrl, password, input.skipTest);
         if (failed) return c.json(failed, 422);
       }
-      await devices.update(device, { name, config: { baseUrl }, password: input.password });
+      // Asked again at the moment of saving: either may have begun during the test.
+      const change = { name, config: { baseUrl }, password: input.password };
+      if (!(await devices.update(device, change, () => moveBlocked() !== null))) {
+        return c.json(moveBlocked() ?? inReset(device.name), 409);
+      }
       if (ring !== undefined) await devices.setRtsp(device, ring);
       // Turned off (or left out) across a new host or port: the stored
       // password and pin belonged to the old one, so they are forgotten
@@ -480,6 +485,7 @@ export function deviceRoutes(deps: DeviceRoutesDeps, guard: MiddlewareHandler<Ap
         devices.forgetRtspCredentials(device);
       }
       collector.wake(device.id);
+      deps.streamResets.wake(device.id);
       rtsp.sync(device.id);
       return c.json(toDevice(getDevice(db, device.id) as DeviceWithCounts), 200);
     })

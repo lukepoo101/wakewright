@@ -248,7 +248,8 @@ with wake word diagnostics on or off that can change (`setSettings()`), new
 clips over time (`hear()`), older clips from an earlier engine handed over
 at start (`history`), the same wake word in two slots, and clips that touch
 full scale at one sample or clip outright, fleet membership, and
-`PATCH /api/settings` of the wake word engine, sensitivity and fine-tune,
+`PATCH /api/settings` of the wake word engine, sensitivity and fine-tune and
+of the camera stream switch,
 checked key by key as the app does and recorded in `writes`.
 Tests inject faults through `faults` (offline, slow, malformed list, invalid
 audio, a download that breaks, a device that answers 503, keys it refuses); `mise run dev` and E2E reach the same

@@ -14,21 +14,25 @@ ALTER TABLE devices ADD COLUMN rtsp_auto_reset INTEGER NOT NULL DEFAULT 0
 CREATE TABLE stream_resets (
   id TEXT PRIMARY KEY,                  -- UUIDv7
   device_id TEXT NOT NULL REFERENCES devices(id),
+  -- {source, config}: the tablet that was switched off, as the device was set
+  -- up then. Streaming is turned on there, whatever the device says later.
+  target_json TEXT NOT NULL,
   -- restoring: streaming may be off, and is being turned on until the tablet
   -- reports it on; watching: it is on, waiting for the stream; done.
   state TEXT NOT NULL CHECK (state IN ('restoring', 'watching', 'done')),
   unavailable_since TEXT NOT NULL,      -- when the stream first answered 503
   started_at TEXT NOT NULL,
+  -- 1 once "on" was about to be written: the tablet had streaming off.
+  on_written INTEGER NOT NULL DEFAULT 0 CHECK (on_written IN (0, 1)),
   on_attempts INTEGER NOT NULL DEFAULT 0, -- failed tries to turn it on
-  next_try_at TEXT,
   last_error TEXT,
   on_confirmed_at TEXT,                 -- the tablet reported streaming on again
-  watch_until TEXT,
-  outcome TEXT CHECK (outcome IN ('worked', 'not_helped', 'unknown')),
+  -- not_switched: the tablet never switched streaming off, so nothing was reset.
+  outcome TEXT CHECK (outcome IN ('worked', 'not_helped', 'not_switched', 'unknown')),
   finished_at TEXT,
   CHECK ((state = 'done') = (outcome IS NOT NULL)),
   CHECK (state = 'restoring' OR on_confirmed_at IS NOT NULL)
 ) STRICT;
-CREATE INDEX stream_resets_device ON stream_resets(device_id, started_at);
+CREATE INDEX stream_resets_device ON stream_resets(device_id);
 -- One unfinished reset per device.
 CREATE UNIQUE INDEX stream_resets_one_open ON stream_resets(device_id) WHERE state != 'done';

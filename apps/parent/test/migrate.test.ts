@@ -600,8 +600,8 @@ describe("0011: camera stream resets", () => {
     migrate(db);
     const add = (id: string) =>
       db.run(
-        `INSERT INTO stream_resets (id, device_id, state, unavailable_since, started_at)
-         VALUES (?, 'd1', 'restoring', 't', 't')`,
+        `INSERT INTO stream_resets (id, device_id, target_json, state, unavailable_since, started_at)
+         VALUES (?, 'd1', '{}', 'restoring', 't', 't')`,
         [id],
       );
     add("r1");

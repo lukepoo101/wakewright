@@ -79,6 +79,8 @@ export async function testParts(
     rtspClient?: RtspClientOptions;
     /** The rings' clock. */
     ringNow?: () => number;
+    /** The clock for their and the stream resets' durations; ringNow unless given. */
+    monotonic?: () => number;
     /** Where the slicer reads rings from, instead of the RTSP manager. */
     rings?: { access(deviceId: string): RingAccess | null };
   } = {},
@@ -136,6 +138,7 @@ export async function testParts(
     log: options.log ?? quietLog,
     paused: () => openPause(db) !== null,
     now: options.ringNow,
+    monotonic: options.monotonic ?? options.ringNow,
     client: options.rtspClient ?? { timeoutMs: 2000, describeTimeoutMs: 2000 },
     backoff: { minMs: 20, maxMs: 200, userFixMs: 200 },
   });
@@ -146,6 +149,7 @@ export async function testParts(
     rtsp,
     log: options.log ?? quietLog,
     now: options.ringNow,
+    monotonic: options.monotonic ?? options.ringNow,
     offMs: 0,
   });
   const contexts = new ContextRecordings({
@@ -195,6 +199,7 @@ export async function testApi(
     log?: Logger;
     rtspClient?: RtspClientOptions;
     ringNow?: () => number;
+    monotonic?: () => number;
     rings?: { access(deviceId: string): RingAccess | null };
   } = {},
 ) {

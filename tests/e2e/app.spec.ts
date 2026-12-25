@@ -106,6 +106,7 @@ test("stream resets: off by default, only with the buffer, and shown on the devi
   await expect(choice).toHaveCount(0); // needs the buffer
   await buffer.check();
   await expect(choice).not.toBeChecked();
+  await expect(page.getByText("This tablet leads a fleet")).toHaveCount(0);
   await expect(
     page.getByText("If you turned streaming off on the tablet, it stays off."),
   ).toBeVisible();
@@ -119,6 +120,7 @@ test("stream resets: off by default, only with the buffer, and shown on the devi
     const answer = await route.fetch();
     const body = await answer.json();
     Object.assign(body.devices[0], {
+      reported: { ...body.devices[0].reported, leader: true },
       rtsp: {
         enabled: true,
         port: 8554,
@@ -143,6 +145,11 @@ test("stream resets: off by default, only with the buffer, and shown on the devi
   await page.goto("/devices");
   await expect(page.getByText(/^Resetting the camera stream since/)).toBeVisible();
   await expect(page.getByText("Camera streaming may be off on the tablet")).toBeVisible();
+
+  // A tablet that leads a fleet: the form warns beside the option.
+  await page.getByRole("link", { name: "Edit Kitchen" }).click();
+  await expect(choice).toBeChecked();
+  await expect(page.getByText("This tablet leads a fleet")).toBeVisible();
 });
 
 // The fake device's clips never match its generated stream, so the parent's

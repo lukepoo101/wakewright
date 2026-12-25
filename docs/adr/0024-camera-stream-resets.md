@@ -37,17 +37,30 @@ be removed once a fixed app is what people run.
   - the tablet reports its camera and its streaming on. If the owner turned
     either off, nothing is written;
   - collection is not paused, and no collection session is open.
-- **Never left off.** A row in `stream_resets` is stored before "off" is
-  written. From then on Wakewright writes "on" and reads it back until the
-  tablet reports it, retrying after 5 seconds, doubling to a minute. This goes
-  on whatever the tablet answered to "off", after a crash or restart, and when
-  the option or the ring is turned off or collection is paused meanwhile.
-  Until it is confirmed the device cannot be removed or given another
-  address, and its card says that streaming may be off.
+- **Never left off.** A row in `stream_resets`, with the tablet's address, is
+  stored before "off" is written. From then on Wakewright writes "on" and
+  reads it back until the tablet reports it, retrying after 5 seconds,
+  doubling to a minute. When it is not known whether "off" arrived, it first
+  waits for the request timeout once more. This goes on whatever the tablet
+  answered to "off", after a crash or restart, and when the option or the ring
+  is turned off or collection is paused meanwhile. Until it is confirmed the
+  device cannot be removed or given another address, and its card says that
+  streaming may be off.
+- **Few logins.** One login is kept and reused. After a failed or refused
+  login it waits 15 minutes, doubling to an hour, because a tablet counts
+  failed logins and then refuses the collector's too. Editing the device tries
+  again at once. A tablet that is not ready is looked at again after a minute,
+  doubling to an hour.
 - **At most once an hour per device.** The stream then has 5 minutes to
   connect. Each reset in a row that did not help doubles the wait, up to a
-  day. The device card shows the last reset, its result and the earliest next
-  one.
+  day. If the tablet refuses "off", nothing was reset: that is recorded as
+  such and doubles the wait too. The device card shows the last reset, its
+  result and the earliest next one.
+- **No trust in the system clock.** Durations are measured on a monotonic
+  clock, so a clock step neither starts a reset early nor holds up an "on".
+  That clock does not outlive the process: after a restart a pending "on" is
+  tried at once, and a tablet that was reset before waits at least another
+  hour.
 - **Traceable.** Each reset is stored, and each write and result logged.
 
 ## Consequences

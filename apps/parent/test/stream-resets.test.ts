@@ -33,30 +33,49 @@ async function until(check: () => boolean, ms = 3000) {
   }
 }
 
+/** The wait between a reset's start and the next one allowed, to the second. */
+const about = (r: { startedAt: string; nextAllowedAt: string }) =>
+  Math.round((Date.parse(r.nextAllowedAt) - Date.parse(r.startedAt)) / 1000) * 1000;
+
 async function setUp(options: { resetHelps?: boolean; autoReset?: boolean } = {}) {
   const cert = await makeCertificate();
   const camera = createFakeRtsp({ tls: cert, username: "viewer", password: "secret-42" });
   const port = await camera.listen();
   let ahead = 0;
-  const now = () => Date.now() + ahead;
+  let step = 0;
+  // Time passes for both clocks (advance); only the wall clock can be stepped.
+  const monotonic = () => Date.now() + ahead;
+  const wall = () => monotonic() + step;
   const kiosk: FakeKiosk = createFakeKiosk({
-    now,
+    now: monotonic,
     onCameraStream: (on) => {
       if (on && options.resetHelps !== false) camera.faults.unavailable = false;
     },
   });
   // Lets a test fail or watch single requests to the tablet.
-  const hook: { before: ((body: string) => void) | null; after: ((body: string) => void) | null } =
-    { before: null, after: null };
+  const hook: {
+    before: ((body: string) => void) | null;
+    after: ((body: string) => void) | null;
+    /** Rewrites an answer of the tablet's API. */
+    // biome-ignore lint/suspicious/noExplicitAny: any answer of the API
+    answer: ((path: string, json: any) => unknown) | null;
+  } = { before: null, after: null, answer: null };
+  const paths: string[] = [];
   const lines: string[] = [];
   const t = await testApi({
-    ringNow: now,
+    ringNow: wall,
+    monotonic,
     log: createLogger("debug", {}, (line) => lines.push(line)),
     fetch: (async (url: URL, init: RequestInit) => {
       const body = init.method === "PATCH" ? String(init.body) : "";
       if (body) hook.before?.(body);
       const answer = await kiosk.fetch(url, init);
       if (body) hook.after?.(body);
+      const path = new URL(url).pathname;
+      paths.push(`${new URL(url).hostname} ${init.method} ${path}`);
+      if (hook.answer && answer.ok) {
+        return Response.json(hook.answer(path, await answer.json()), { status: answer.status });
+      }
       return answer;
     }) as typeof fetch,
   });
@@ -83,11 +102,29 @@ async function setUp(options: { resetHelps?: boolean; autoReset?: boolean } = {}
   const advance = (ms: number) => {
     ahead += ms;
   };
+  const stepClock = (ms: number) => {
+    step += ms;
+  };
+  /** The parent starts again on the same database, with a new monotonic clock. */
+  const restart = () => {
+    const fresh = new StreamResets({
+      db: t.db,
+      devices: t.devices,
+      rtsp: t.rtsp,
+      log: createLogger("debug", {}, (line) => lines.push(line)),
+      now: wall,
+      monotonic: () => monotonic() - 1e9,
+      offMs: 0,
+    });
+    cleanup.push(() => fresh.stop());
+    return fresh;
+  };
+  const logins = () => paths.filter((x) => x.endsWith("/api/login")).length;
   /** The camera drops out and every viewer gets 503, for `ms`. */
   async function stuck(ms = UNAVAILABLE_MS) {
     camera.faults.unavailable = true;
     camera.dropClients();
-    await until(() => t.rtsp.unavailableSince(id) !== null);
+    await until(() => t.rtsp.unavailableForMs(id) !== null);
     advance(ms);
   }
   const body = async () => {
@@ -96,7 +133,10 @@ async function setUp(options: { resetHelps?: boolean; autoReset?: boolean } = {}
   };
   const patch = (json: object) => t.request(`/api/v1/devices/${id}`, { method: "PATCH", json });
   await until(connected);
-  return { t, id, kiosk, camera, hook, lines, rtsp, row, connected, advance, stuck, body, patch };
+  return {
+    ...{ t, id, kiosk, camera, hook, lines, paths, rtsp, row, connected },
+    ...{ advance, stepClock, restart, logins, stuck, body, patch },
+  };
 }
 
 describe("a stuck camera stream", () => {
@@ -145,7 +185,7 @@ describe("a stuck camera stream", () => {
     const s = await setUp();
     await s.stuck();
     await s.camera.close();
-    await until(() => s.t.rtsp.unavailableSince(s.id) === null);
+    await until(() => s.t.rtsp.unavailableForMs(s.id) === null);
     await s.t.streamResets.tick();
     expect(s.kiosk.writes).toEqual([]);
   });
@@ -198,11 +238,11 @@ describe("a stuck camera stream", () => {
     expect(s.kiosk.writes).toHaveLength(2);
     // The stream answers 503 again once streaming is on.
     s.advance(WATCH_MS);
-    await until(() => s.t.rtsp.unavailableSince(s.id) !== null);
+    await until(() => s.t.rtsp.unavailableForMs(s.id) !== null);
     await s.t.streamResets.tick();
     const first = (await s.body()).streamReset;
     expect(first.outcome).toBe("not_helped");
-    expect(Date.parse(first.nextAllowedAt) - Date.parse(first.startedAt)).toBe(2 * MIN_INTERVAL_MS);
+    expect(about(first)).toBe(2 * MIN_INTERVAL_MS);
     s.advance(MIN_INTERVAL_MS);
     await s.t.streamResets.tick();
     expect(s.kiosk.writes).toHaveLength(2);
@@ -215,17 +255,32 @@ describe("a stuck camera stream", () => {
     );
     for (let i = 0; i < 6; i++) {
       s.t.db.run(
-        `INSERT INTO stream_resets (id, device_id, state, unavailable_since, started_at,
-           on_confirmed_at, outcome) VALUES (?, ?, 'done', 't', '2026-01-01T00:00:00.000Z', 't', 'not_helped')`,
-        [`old-${i}`, s.id],
+        `INSERT INTO stream_resets (id, device_id, target_json, state, unavailable_since,
+           started_at, on_confirmed_at, outcome)
+         VALUES (?, ?, '{}', 'done', 't', ?, 't', 'not_helped')`,
+        [`more-${i}`, s.id, new Date().toISOString()],
       );
     }
-    const last = s.t.streamResets.latest(s.id);
-    expect(Date.parse(last?.nextAllowedAt ?? "") - Date.parse(last?.reset.started_at ?? "")).toBe(
-      MAX_INTERVAL_MS,
-    );
+    const restarted = s.restart().latest(s.id);
+    const wait = Date.parse(restarted?.nextAllowedAt ?? "") - Date.now();
+    expect(Math.abs(wait - MAX_INTERVAL_MS)).toBeLessThan(5000);
   });
 });
+
+type SetUp = Awaited<ReturnType<typeof setUp>>;
+
+/** What a crash right after "off" leaves behind. */
+function crashAfterOff(s: SetUp, startedAt = Date.now()) {
+  const at = new Date(startedAt).toISOString();
+  insertReset(s.t.db, {
+    id: "r1",
+    deviceId: s.id,
+    targetJson: JSON.stringify({ source: s.row().source, config: JSON.parse(s.row().config_json) }),
+    unavailableSince: at,
+    at,
+  });
+  s.kiosk.setSettings({ cameraStream: false });
+}
 
 describe("streaming is never left off", () => {
   test("a failed 'on' is retried until the tablet reports it on, even with the option off", async () => {
@@ -282,7 +337,11 @@ describe("streaming is never left off", () => {
     };
     await s.t.streamResets.tick();
     expect(s.kiosk.settings.cameraStream).toBe(false);
-    s.advance(15_000);
+    // Not before a late "off" can no longer come: the 2 s timeout and 5 s more.
+    s.advance(6000);
+    await s.t.streamResets.tick();
+    expect(s.kiosk.writes).toEqual([OFF]);
+    s.advance(1500);
     await s.t.streamResets.tick();
     expect(s.kiosk.writes).toEqual([OFF, ON]);
     expect(s.kiosk.settings.cameraStream).toBe(true);
@@ -290,23 +349,8 @@ describe("streaming is never left off", () => {
 
   test("a crash between off and on is finished at start-up", async () => {
     const s = await setUp();
-    const at = new Date().toISOString();
-    insertReset(s.t.db, {
-      id: "r1",
-      deviceId: s.id,
-      unavailableSince: at,
-      at,
-      nextTryAt: new Date(Date.now() + 3_600_000).toISOString(),
-    });
-    s.kiosk.setSettings({ cameraStream: false });
-    const restarted = new StreamResets({
-      db: s.t.db,
-      devices: s.t.devices,
-      rtsp: s.t.rtsp,
-      log: createLogger("error", {}, () => {}),
-    });
-    cleanup.push(() => restarted.stop());
-    restarted.start();
+    crashAfterOff(s);
+    s.restart().start();
     await until(() => s.kiosk.settings.cameraStream);
     expect(s.kiosk.writes).toEqual([ON]);
     await until(() => openResets(s.t.db)[0]?.state === "watching");
@@ -325,4 +369,307 @@ test("the option goes off with the ring, a new port and a new address", async ()
   await s.patch({ rtsp: s.rtsp() });
   const address = await s.patch({ baseUrl: "http://127.0.0.2:2324", password: "dev" });
   expect((await address.json()).rtsp.autoReset).toBe(false);
+});
+
+describe("the tablet that was switched off", () => {
+  for (const [what, change] of [
+    ["an address change that was being tested", { password: "dev" }],
+    ["an address change with the test skipped", { skipTest: true, password: "dev" }],
+  ] as const) {
+    test(`is turned on again despite ${what}`, async () => {
+      const s = await setUp();
+      await s.stuck();
+      // The change passes its first check, then waits for the new address while
+      // the reset begins and the old tablet goes away after "off".
+      const gate = Promise.withResolvers<void>();
+      const asked = Promise.withResolvers<void>();
+      const connect = s.t.devices.test.bind(s.t.devices);
+      s.t.devices.test = async (...args) => {
+        asked.resolve();
+        await gate.promise;
+        return connect(...args);
+      };
+      const moving = s.patch({ baseUrl: "http://127.0.0.2:2324", ...change });
+      await asked.promise;
+      s.hook.after = () => {
+        s.kiosk.faults.offline = true;
+        s.hook.after = null;
+      };
+      await s.t.streamResets.tick();
+      s.kiosk.faults.offline = false;
+      gate.resolve();
+      const res = await moving;
+      expect(res.status).toBe(409);
+      expect((await res.json()).error).toBe("stream_reset");
+      expect(JSON.parse(s.row().config_json).baseUrl).toBe("http://127.0.0.1:2324");
+      expect(
+        s.t.db.query("SELECT count(*) AS n FROM secrets WHERE kind = 'device_password'").get(),
+      ).toEqual({ n: 1 });
+      s.advance(6000);
+      await s.t.streamResets.tick();
+      expect(s.kiosk.settings.cameraStream).toBe(true);
+    });
+  }
+
+  test("is the one stored with the reset, whatever the device's address says", async () => {
+    const s = await setUp();
+    crashAfterOff(s);
+    s.t.db.run(`UPDATE devices SET config_json = '{"baseUrl":"http://127.0.0.2:2324"}'`);
+    s.paths.length = 0;
+    await s.restart().tick();
+    expect(s.kiosk.writes).toEqual([ON]);
+    expect(s.paths.every((x) => x.startsWith("127.0.0.1 "))).toBe(true);
+  });
+
+  test("is not switched off when its address changed while it was being asked", async () => {
+    const s = await setUp();
+    await s.stuck();
+    s.hook.answer = (path, json) => {
+      if (path === "/api/settings") {
+        s.t.db.run(`UPDATE devices SET config_json = '{"baseUrl":"http://127.0.0.2:2324"}'`);
+      }
+      return json;
+    };
+    await s.t.streamResets.tick();
+    expect(s.kiosk.writes).toEqual([]);
+  });
+
+  test("moves only once a collection session that began meanwhile has ended", async () => {
+    const s = await setUp();
+    const connect = s.t.devices.test.bind(s.t.devices);
+    s.t.devices.test = async (...args) => {
+      const report = await connect(...args);
+      await s.t.sessions.startSession(s.row(), {
+        deviceId: s.id,
+        limitSeconds: 60,
+        note: null,
+        userId: null,
+      });
+      return report;
+    };
+    const res = await s.patch({ baseUrl: "http://127.0.0.2:2324", password: "dev" });
+    expect(res.status).toBe(409);
+    expect((await res.json()).error).toBe("collection_session");
+    await s.t.sessions.stop();
+  });
+});
+
+describe("a tablet that is not ready", () => {
+  test("is left alone just after its app started", async () => {
+    const s = await setUp();
+    await s.stuck();
+    s.hook.answer = (path, json) =>
+      path === "/api/health" ? { ...json, uptime: { app: 60, device: 9999 } } : json;
+    await s.t.streamResets.tick();
+    expect(s.kiosk.writes).toEqual([]);
+    expect(s.lines.join()).toContain("its app started a moment ago");
+  });
+
+  test("is left alone during a collection session", async () => {
+    const s = await setUp();
+    await s.stuck();
+    await s.t.sessions.startSession(s.row(), {
+      deviceId: s.id,
+      limitSeconds: 60,
+      note: null,
+      userId: null,
+    });
+    const before = s.kiosk.writes.length;
+    await s.t.streamResets.tick();
+    expect(s.kiosk.writes).toHaveLength(before);
+    expect(recentResets(s.t.db, s.id, 5)).toEqual([]);
+  });
+
+  test("and an app without the setting are looked at less and less often, logged once", async () => {
+    const s = await setUp();
+    await s.stuck();
+    s.hook.answer = (path, json) =>
+      path === "/api/settings"
+        ? { ...json, settings: json.settings.filter((x: { key: string }) => x.key !== KEY) }
+        : json;
+    s.paths.length = 0;
+    // Six hours, looked at every minute.
+    for (let i = 0; i < 360; i++) {
+      await s.t.streamResets.tick();
+      s.advance(60_000);
+    }
+    expect(s.kiosk.writes).toEqual([]);
+    const looks = s.paths.filter((x) => x.endsWith("/api/health")).length;
+    expect(looks).toBeGreaterThan(5);
+    expect(looks).toBeLessThan(14);
+    expect(s.logins()).toBe(1);
+    const logged = s.lines.filter((l) => l.includes("not resetting") && l.includes('"info"'));
+    expect(logged).toHaveLength(1);
+  });
+
+  test("is not sent a wrong password again and again", async () => {
+    const s = await setUp();
+    await s.stuck();
+    s.t.devices.password = async () => "wrong";
+    s.paths.length = 0;
+    for (let i = 0; i < 60; i++) {
+      await s.t.streamResets.tick();
+      s.advance(60_000);
+    }
+    expect(s.logins()).toBeLessThanOrEqual(3);
+    expect(s.kiosk.writes).toEqual([]);
+  });
+});
+
+describe("turning streaming on", () => {
+  test("uses one login for the whole reset", async () => {
+    const s = await setUp();
+    await s.stuck();
+    s.paths.length = 0;
+    await s.t.streamResets.tick();
+    expect(s.kiosk.writes).toEqual([OFF, ON]);
+    expect(s.logins()).toBe(1);
+  });
+
+  test("is tried again while the tablet still reports it off", async () => {
+    const s = await setUp();
+    await s.stuck();
+    // The tablet says yes to "on" but does not keep it.
+    s.hook.after = (body) => {
+      if (body === JSON.stringify(ON)) s.kiosk.setSettings({ cameraStream: false });
+    };
+    await s.t.streamResets.tick();
+    expect((await s.body()).streamReset).toMatchObject({
+      state: "restoring",
+      lastError: "The device still reports camera streaming off.",
+    });
+    s.hook.after = null;
+    s.advance(6000);
+    await s.t.streamResets.tick();
+    expect(s.kiosk.writes).toEqual([OFF, ON, ON]);
+    expect((await s.body()).streamReset.state).toBe("watching");
+  });
+
+  for (const code of ["auth_failed", "rate_limited"]) {
+    test(`backs off for long after ${code}, never gives up, and is tried at once after an edit`, async () => {
+      const s = await setUp();
+      crashAfterOff(s);
+      const real = s.t.devices.password.bind(s.t.devices);
+      s.t.devices.password = async () => "wrong";
+      if (code === "rate_limited") {
+        for (let i = 0; i < 5; i++) {
+          await s.kiosk.fetch("http://127.0.0.1:2324/api/login", {
+            method: "POST",
+            body: JSON.stringify({ password: "wrong" }),
+          });
+        }
+      }
+      s.paths.length = 0;
+      await s.t.streamResets.tick();
+      expect((await s.body()).streamReset.lastError).toContain(
+        code === "auth_failed" ? "rejected the password" : "refusing logins",
+      );
+      for (let i = 0; i < 24 * 6; i++) {
+        s.advance(10 * 60_000);
+        await s.t.streamResets.tick();
+      }
+      // A day: still trying, at most about once an hour.
+      expect(s.logins()).toBeGreaterThan(18);
+      expect(s.logins()).toBeLessThan(30);
+      expect(openResets(s.t.db)).toHaveLength(1);
+
+      s.t.devices.password = real;
+      s.advance(61_000);
+      expect((await s.patch({ password: "dev" })).status).toBe(200);
+      await s.t.streamResets.tick();
+      expect(s.kiosk.settings.cameraStream).toBe(true);
+    });
+  }
+});
+
+test("a refused 'off' is shown as that, not as a reset", async () => {
+  const s = await setUp();
+  await s.stuck();
+  s.kiosk.faults.rejectKeys.add(KEY);
+  await s.t.streamResets.tick();
+  expect(s.kiosk.writes).toEqual([OFF]);
+  const reset = (await s.body()).streamReset;
+  expect(reset).toMatchObject({ state: "done", outcome: "not_switched", attempts: 0 });
+  expect(reset.lastError).toContain("refused to switch camera streaming off");
+  expect(about(reset)).toBe(2 * MIN_INTERVAL_MS);
+  const log = s.lines.join("\n");
+  expect(log).toContain("the camera stream was not reset");
+  expect(log).not.toContain("confirmed on");
+});
+
+describe("a step of the system clock", () => {
+  test("does not start a reset early", async () => {
+    const s = await setUp({ resetHelps: false });
+    await s.stuck(0);
+    s.stepClock(24 * MIN_INTERVAL_MS);
+    await s.t.streamResets.tick();
+    expect(s.kiosk.writes).toEqual([]);
+
+    // Nor the next one, in this run or after a restart.
+    s.advance(UNAVAILABLE_MS);
+    await s.t.streamResets.tick();
+    expect(s.kiosk.writes).toHaveLength(2);
+    s.advance(WATCH_MS);
+    await until(() => s.t.rtsp.unavailableForMs(s.id) !== null);
+    await s.t.streamResets.tick();
+    s.stepClock(1000 * MIN_INTERVAL_MS);
+    await s.t.streamResets.tick();
+    const later = s.restart();
+    await later.tick();
+    expect(s.kiosk.writes).toHaveLength(2);
+    s.advance(MIN_INTERVAL_MS - 60_000);
+    await later.tick();
+    expect(s.kiosk.writes).toHaveLength(2);
+    s.advance(60_000);
+    await later.tick();
+    expect(s.kiosk.writes).toHaveLength(4);
+  });
+
+  test("back in time does not hold up the 'on', nor the next reset for good", async () => {
+    const s = await setUp({ resetHelps: false });
+    await s.stuck();
+    s.hook.after = () => {
+      s.kiosk.faults.offline = true;
+      s.hook.after = null;
+    };
+    await s.t.streamResets.tick();
+    s.kiosk.faults.offline = false;
+    s.stepClock(-1000 * MIN_INTERVAL_MS);
+    s.advance(6000);
+    await s.t.streamResets.tick();
+    expect(s.kiosk.settings.cameraStream).toBe(true);
+    s.advance(WATCH_MS);
+    await until(() => s.t.rtsp.unavailableForMs(s.id) !== null);
+    await s.t.streamResets.tick();
+    // Started "in the future" for the next run: it waits the whole time, no more.
+    const later = s.restart();
+    s.advance(2 * MIN_INTERVAL_MS - 60_000);
+    await later.tick();
+    expect(s.kiosk.writes).toHaveLength(2);
+    s.advance(60_000);
+    await later.tick();
+    expect(s.kiosk.writes).toHaveLength(4);
+  });
+
+  test("before a restart does not hold up an 'on' left open", async () => {
+    const s = await setUp();
+    crashAfterOff(s, Date.now() + 1000 * MIN_INTERVAL_MS);
+    await s.restart().tick();
+    expect(s.kiosk.settings.cameraStream).toBe(true);
+  });
+});
+
+test("a restart while waiting for the stream waits for it again", async () => {
+  const s = await setUp({ resetHelps: false });
+  await s.stuck();
+  await s.t.streamResets.tick();
+  s.advance(WATCH_MS);
+  const later = s.restart();
+  await later.tick();
+  expect(openResets(s.t.db)[0]?.state).toBe("watching");
+  s.camera.faults.unavailable = false;
+  s.t.rtsp.retry(s.id);
+  await until(s.connected);
+  await later.tick();
+  expect(recentResets(s.t.db, s.id, 1)[0]?.outcome).toBe("worked");
 });

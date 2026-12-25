@@ -71,14 +71,23 @@ export class Devices {
     return id;
   }
 
+  /**
+   * Saves edited settings. `blocked` is asked last, with nothing awaited
+   * between it and the save; if it says yes, nothing is saved.
+   */
   async update(
     device: DeviceRow,
     d: { name: string; config: unknown; password: string | undefined },
-  ): Promise<void> {
+    blocked: () => boolean = () => false,
+  ): Promise<boolean> {
     const at = new Date().toISOString();
     const configJson = JSON.stringify(d.config);
     const secretId =
       d.password === undefined ? null : await this.storePassword("device_password", d.password, at);
+    if (blocked()) {
+      deleteUnusedSecrets(this.db);
+      return false;
+    }
     updateDevice(this.db, device.id, {
       name: d.name,
       configJson,
@@ -87,6 +96,7 @@ export class Devices {
       reset: configJson !== device.config_json,
     });
     deleteUnusedSecrets(this.db);
+    return true;
   }
 
   remove(device: DeviceRow): void {

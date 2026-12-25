@@ -189,6 +189,12 @@ function DeviceForm({ device }: { device?: Device }) {
     if (canSubmit) save.mutate(false);
   };
 
+  // From the last test of what is entered now, or else what the device last reported.
+  const leads =
+    (result?.ok ? result.reported.leader : null) ??
+    (address === device?.baseUrl ? device.reported?.leader : null) ??
+    false;
+
   const saveError = save.error instanceof ApiError ? save.error : null;
   const offline = saveError?.code === "unreachable" || saveError?.code === "timeout";
   const title = device ? `Edit ${device.name}` : "Add a device";
@@ -388,6 +394,15 @@ function DeviceForm({ device }: { device?: Device }) {
                     turned streaming off on the tablet, it stays off.
                   </p>
                 </Alert>
+                {leads && (
+                  <Alert tone="warning" title="This tablet leads a fleet">
+                    <p>
+                      If its fleet profile includes the Camera category, Kiosk Satellite copies the
+                      switch to its followers, so a reset here also switches their streams off and
+                      on. Leave this off, or exclude “Enable camera streaming” from the profile.
+                    </p>
+                  </Alert>
+                )}
                 <div className={styles.results} aria-live="polite">
                   {rtspTest.isError && <Alert tone="error">{errorMessage(rtspTest.error)}</Alert>}
                   {rtspResult && (
