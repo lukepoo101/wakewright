@@ -12,11 +12,11 @@ as read them.
 
 ## Decision
 
-Wakewright only reads from devices: log in, read health and settings, list
-wake word activations and fetch their clips. It never calls a command that
-changes a device. Recommendations (sensitivity, models) are applied by the
-user by hand. The fake device rejects every other call, so a test catches
-an accidental write.
+Except as amended below, Wakewright only reads from devices: log in, read
+health and settings, list wake word activations and fetch their clips. It
+never calls a command that changes a device. Recommendations (sensitivity,
+models) are applied by the user by hand. The fake device rejects every other
+call, so a test catches an accidental write.
 
 Amended by [0020](0020-collection-sessions.md): a collection session the
 user starts may change the wake word engine, sensitivity and fine-tune for

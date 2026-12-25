@@ -30,7 +30,8 @@ anyone in the room, including guests and children.
 - **Pause** in the top bar stops collection at once. Clips a device saves
   while paused are never stored. Pausing changes nothing on the device,
   except that a running collection session ends and puts its settings
-  back.
+  back, and a camera stream reset under way finishes, so streaming is not
+  left off.
 - **Collection sessions record more.** While one runs, its tablet wakes
   on almost anything said nearby, and every wake and near miss is kept, so
   tell the people in the room. The tablet also acts on what it hears, as

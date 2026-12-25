@@ -45,7 +45,8 @@ device card then says "Some clips may have been missed".
 **Pause** in the top bar stops collection. Clips a device saves while
 collection is paused are never stored, even after you resume. Pausing does
 not change anything on the device, except that it ends a running collection
-session, which puts its settings back.
+session, which puts its settings back, and lets a
+[stream reset](#reset-a-stuck-camera-stream-optional) under way finish.
 
 ## Collection sessions
 
