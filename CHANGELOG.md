@@ -7,6 +7,14 @@ the pull requests merged since the last release; see
 [Semantic Versioning](https://semver.org); before 1.0, a minor release may
 break things and says how to upgrade.
 
+## 0.8.0 - 2026-12-25
+
+### New features
+
+- Reset a tablet's camera stream when it gets stuck by @lukepoo101 in https://github.com/lukepoo101/wakewright/pull/64
+
+**Full Changelog**: https://github.com/lukepoo101/wakewright/compare/v0.7.0...v0.8.0
+
 ## 0.7.0 - 2026-12-25
 
 ### New features
