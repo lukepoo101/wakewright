@@ -22,6 +22,7 @@ import {
   deviceState,
   devicesKey,
   rtspStatusText,
+  streamResetText,
   useCollection,
   useDevices,
 } from "../devices.ts";
@@ -39,7 +40,7 @@ export function DevicesPage() {
     <>
       <PageHeader
         title="Devices"
-        lead="The voice satellites Wakewright collects clips from. It reads from them, and changes their wake word sensitivity only during a collection session you start."
+        lead="The voice satellites Wakewright collects clips from. It reads from them, and changes their wake word sensitivity only during a collection session you start. It can also reset a stuck camera stream, where you turn that on."
         actions={devices.data?.devices.length ? addLink : undefined}
       />
       <SessionBanners />
@@ -192,6 +193,10 @@ function DeviceCard({ device }: { device: Device }) {
                   ? "On · saves the seconds around each new clip"
                   : "Off"}
               </dd>
+              <dt>Stream reset</dt>
+              <dd>
+                {device.rtsp.autoReset ? streamResetText(device.streamReset, shortDateTime) : "Off"}
+              </dd>
             </>
           )}
           <dt>Clips</dt>
@@ -217,6 +222,15 @@ function DeviceCard({ device }: { device: Device }) {
           {poll.isError && (
             <Alert tone="error" title="Could not check the device">
               {errorMessage(poll.error)}
+            </Alert>
+          )}
+          {device.streamReset?.state === "restoring" && device.streamReset.attempts > 0 && (
+            <Alert tone="error" title="Camera streaming may be off on the tablet" live="status">
+              <p>
+                Wakewright switched it off to reset a stuck stream and has not confirmed it back on
+                yet. It keeps trying, at most a minute apart.
+              </p>
+              {device.streamReset.lastError && <p>{device.streamReset.lastError}</p>}
             </Alert>
           )}
           {reported?.diagnosticsEnabled === false && <DiagnosticsOff />}

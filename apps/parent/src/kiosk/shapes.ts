@@ -129,6 +129,12 @@ export const WakeSettingKeys = {
   fineTune: "voice.wake_word_fine_tune",
 } as const;
 
+/** The device camera and its RTSP stream: read, and `stream` written, by a stream reset (ADR 0024). */
+export const CameraSettingKeys = {
+  camera: "camera.enabled",
+  stream: "camera.rtsp.enabled",
+} as const;
+
 /**
  * `PATCH /api/settings` takes `{key: value, ...}` and answers 200 with
  * the keys it refused. It applies the accepted keys one by one, so a

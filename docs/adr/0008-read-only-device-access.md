@@ -1,7 +1,7 @@
 # 0008 Read-only device access
 
-- Status: accepted, amended by [0020](0020-collection-sessions.md) and
-  [0022](0022-rtsp-prewake-ring.md)
+- Status: accepted, amended by [0020](0020-collection-sessions.md),
+  [0022](0022-rtsp-prewake-ring.md) and [0024](0024-camera-stream-resets.md)
 - Date: 2026-11-17
 
 ## Context
@@ -26,6 +26,9 @@ Amended by [0022](0022-rtsp-prewake-ring.md): with the pre-wake ring
 turned on, Wakewright also reads a device's camera stream (audio only,
 over RTSPS). That is a read, but while it is connected the tablet keeps
 its camera running.
+
+Amended by [0024](0024-camera-stream-resets.md): where the owner turns it
+on, Wakewright may switch a stuck camera stream off and on again.
 
 ## Consequences
 

@@ -12,6 +12,7 @@ import {
 import { type Devices, describeError, type RtspSettingsInput } from "../devices.ts";
 import type { Collector } from "../ingest.ts";
 import { openSessionFor } from "../db/sessions.ts";
+import { resetRestoring } from "../db/stream-resets.ts";
 import { normaliseFingerprint, RtspError } from "../kiosk/rtsp-client.ts";
 import {
   hostOf,
@@ -22,6 +23,7 @@ import {
 import { KioskConfig, kioskSource } from "../kiosk/source.ts";
 import type { CollectionSessions } from "../sessions.ts";
 import type { ReportedState } from "../source.ts";
+import type { StreamResets } from "../stream-resets.ts";
 import { type ApiEnv, errorContent, newApi } from "./common.ts";
 
 // Devices (add, edit, remove, test, status) and the collection pause:
@@ -55,6 +57,8 @@ const RtspSettings = z
     tlsFingerprintSha256: z.string().nullable(),
     /** Stores the seconds around each new clip, from the ring (ADR 0023). */
     contextRecordings: z.boolean(),
+    /** Switches the stream off and on when it is stuck unavailable (ADR 0024). */
+    autoReset: z.boolean(),
   })
   .openapi("RtspSettings");
 
@@ -66,6 +70,19 @@ const RtspStatus = z
     connectedSince: z.string().nullable(),
   })
   .openapi("RtspStatus");
+
+const StreamReset = z
+  .object({
+    /** restoring: streaming may be off, being turned on; watching: on, waiting for the stream. */
+    state: z.enum(["restoring", "watching", "done"]),
+    startedAt: z.string(),
+    /** Failed tries to turn streaming on again. */
+    attempts: z.number().int(),
+    lastError: z.string().nullable(),
+    outcome: z.enum(["worked", "not_helped", "unknown"]).nullable(),
+    nextAllowedAt: z.string(),
+  })
+  .openapi("StreamReset");
 
 const Device = z
   .object({
@@ -99,6 +116,8 @@ const Device = z
     /** The pre-wake ring's settings (ADR 0022); null when never set. */
     rtsp: RtspSettings.nullable(),
     rtspStatus: RtspStatus,
+    /** The latest automatic reset of its camera stream (ADR 0024). */
+    streamReset: StreamReset.nullable(),
   })
   .openapi("Device");
 
@@ -147,6 +166,12 @@ const RtspInput = z
      * address or port, turns it off.
      */
     contextRecordings: z.boolean().optional(),
+    /**
+     * Switch the tablet's camera stream off and on, at most once an hour,
+     * when it has been unavailable for 5 minutes (ADR 0024). Leave out to
+     * keep the setting; turned off as contextRecordings is.
+     */
+    autoReset: z.boolean().optional(),
   })
   .refine((r) => !r.enabled || r.username.length > 0, {
     message: "Enter the RTSP username.",
@@ -275,7 +300,7 @@ const routes = {
     responses: {
       200: json(Device, "Saved"),
       404: errorContent("No such device"),
-      409: errorContent("A device has this name, or its address cannot change during a session"),
+      409: errorContent("A device has this name, or its address cannot change now"),
       422: errorContent("The connection test failed; nothing was saved"),
     },
   }),
@@ -288,7 +313,7 @@ const routes = {
     responses: {
       204: { description: "Removed" },
       404: errorContent("No such device"),
-      409: errorContent("Its collection session has not put its settings back yet"),
+      409: errorContent("A collection session or stream reset has not put its settings back yet"),
     },
   }),
   test: createRoute({
@@ -343,12 +368,13 @@ export interface DeviceRoutesDeps {
   rtsp: RtspManager;
   collector: Collector;
   sessions: CollectionSessions;
+  streamResets: StreamResets;
   intervalMs: number;
 }
 
 export function deviceRoutes(deps: DeviceRoutesDeps, guard: MiddlewareHandler<ApiEnv>) {
   const { db, devices, collector, sessions, rtsp } = deps;
-  const toDevice = (d: DeviceWithCounts) => deviceBody(db, d, rtsp);
+  const toDevice = (d: DeviceWithCounts) => deviceBody(db, d, rtsp, deps.streamResets);
   const rtspPasswordMissing = {
     error: "rtsp_password_required",
     message: "Enter the RTSP password to turn on the pre-wake buffer.",
@@ -356,6 +382,10 @@ export function deviceRoutes(deps: DeviceRoutesDeps, guard: MiddlewareHandler<Ap
   const inSession = (name: string, what: string) => ({
     error: "collection_session",
     message: `${name} has a collection session that has not put its settings back yet. ${what}`,
+  });
+  const inReset = (name: string) => ({
+    error: "stream_reset",
+    message: `Wakewright is turning ${name}'s camera streaming back on. Try again once it has.`,
   });
   const notFound = { error: "not_found", message: "No such device." } as const;
   const nameTaken = (name: string) => ({
@@ -423,6 +453,9 @@ export function deviceRoutes(deps: DeviceRoutesDeps, guard: MiddlewareHandler<Ap
           409,
         );
       }
+      if (baseUrl !== baseUrlOf(device) && resetRestoring(db, device.id)) {
+        return c.json(inReset(device.name), 409);
+      }
       const ring: RtspSettingsInput | null | undefined = input.rtsp;
       // A stored RTSP password goes only to the host and port it was saved
       // for: a new host or port needs it entered again.
@@ -458,6 +491,7 @@ export function deviceRoutes(deps: DeviceRoutesDeps, guard: MiddlewareHandler<Ap
       if (openSessionFor(db, device.id)) {
         return c.json(inSession(device.name, "Remove it once the session has ended."), 409);
       }
+      if (resetRestoring(db, device.id)) return c.json(inReset(device.name), 409);
       devices.remove(device);
       rtsp.sync(device.id);
       return c.body(null, 204);
@@ -567,10 +601,30 @@ function rtspBody(d: DeviceRow): z.infer<typeof RtspSettings> | null {
     preRollSeconds: d.rtsp_pre_roll_seconds ?? RTSP_DEFAULT_PRE_ROLL_SECONDS,
     tlsFingerprintSha256: d.rtsp_tls_sha256,
     contextRecordings: d.rtsp_context === 1,
+    autoReset: d.rtsp_auto_reset === 1,
   };
 }
 
-function deviceBody(db: Database, d: DeviceWithCounts, rtsp: RtspManager): z.infer<typeof Device> {
+function streamResetBody(resets: StreamResets, id: string): z.infer<typeof StreamReset> | null {
+  const latest = resets.latest(id);
+  if (!latest) return null;
+  const { reset, nextAllowedAt } = latest;
+  return {
+    state: reset.state,
+    startedAt: reset.started_at,
+    attempts: reset.on_attempts,
+    lastError: reset.last_error,
+    outcome: reset.outcome,
+    nextAllowedAt,
+  };
+}
+
+function deviceBody(
+  db: Database,
+  d: DeviceWithCounts,
+  rtsp: RtspManager,
+  resets: StreamResets,
+): z.infer<typeof Device> {
   const session = openSessionFor(db, d.id);
   return {
     id: d.id,
@@ -597,5 +651,6 @@ function deviceBody(db: Database, d: DeviceWithCounts, rtsp: RtspManager): z.inf
         : null,
     rtsp: rtspBody(d),
     rtspStatus: rtsp.status(d),
+    streamReset: streamResetBody(resets, d.id),
   };
 }

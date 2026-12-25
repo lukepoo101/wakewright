@@ -3,6 +3,8 @@
 - Status: accepted
 - Date: 2026-11-18
 - Amends: [0008 Read-only device access](0008-read-only-device-access.md)
+- See also: [0024 Camera stream resets](0024-camera-stream-resets.md), the
+  second write
 
 ## Context
 

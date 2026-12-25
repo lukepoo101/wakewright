@@ -11,6 +11,7 @@ import type { RtspManager } from "../kiosk/rtsp-manager.ts";
 import type { Prewake } from "../prewake.ts";
 import { version } from "../version.ts";
 import type { CollectionSessions } from "../sessions.ts";
+import type { StreamResets } from "../stream-resets.ts";
 import { clipRoutes } from "./clips.ts";
 import { collectionSessionRoutes } from "./collection-sessions.ts";
 import { type CookiePolicy, newApi, requireUser } from "./common.ts";
@@ -33,6 +34,7 @@ export interface ApiDeps {
   judges: Judges;
   workers: Workers;
   sessions: CollectionSessions;
+  streamResets: StreamResets;
   /** The pre-wake rings (ADR 0022). */
   rtsp: RtspManager;
   /** The pre-wake slicer's jobs (prewake.ts); absent in some tests. */

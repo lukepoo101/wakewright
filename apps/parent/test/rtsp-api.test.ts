@@ -110,6 +110,7 @@ describe("pre-wake ring settings", () => {
       preRollSeconds: 30,
       tlsFingerprintSha256: s.cert.fingerprintSha256,
       contextRecordings: false,
+      autoReset: false,
     });
     await until(() => s.camera.playing === 1);
     // Logged just after the camera starts to play.

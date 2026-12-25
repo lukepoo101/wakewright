@@ -187,6 +187,19 @@ export class RtspManager {
     this.stopListeners.add(listener);
   }
 
+  /**
+   * Since when every connection attempt has found the camera stream
+   * unavailable (503); null when the last one found anything else.
+   */
+  unavailableSince(deviceId: string): number | null {
+    return this.feeds.get(deviceId)?.unavailableSince ?? null;
+  }
+
+  /** Connects now instead of at the next backoff. */
+  retry(deviceId: string): void {
+    this.feeds.get(deviceId)?.retry();
+  }
+
   /** Tests settings without keeping anything: TLS, Digest, DESCRIBE, SETUP, TEARDOWN. */
   probe(target: RtspTarget): Promise<ProbeResult> {
     return probeRtsp(target, this.options.client);
@@ -214,6 +227,8 @@ class Feed {
   readonly preRollSeconds: number;
   /** The stream's AudioSpecificConfig, from the last DESCRIBE. */
   config: Uint8Array | null = null;
+  unavailableSince: number | null = null;
+  private attempt = 0;
   private readonly log: Logger;
   private readonly now: () => number;
   private session: RtspSession | null = null;
@@ -262,6 +277,12 @@ class Feed {
     this.connectedSince = null;
   }
 
+  retry(): void {
+    this.attempt = 0;
+    if (this.timer) clearTimeout(this.timer);
+    this.wake?.();
+  }
+
   dropStale(): void {
     const newest = this.ring.newestWallMs();
     if (newest === null || this.now() - newest < STALE_MS) return;
@@ -270,7 +291,6 @@ class Feed {
   }
 
   private async run(): Promise<void> {
-    let attempt = 0;
     while (!this.stopped) {
       this.state = "connecting";
       let connectedAt: number | null = null;
@@ -296,6 +316,7 @@ class Feed {
         this.connectedSince = connectedAt;
         this.state = "connected";
         this.lastError = null;
+        this.unavailableSince = null;
         this.log.info("pre-wake audio connected", { trust: session.trust });
         const reason = await session.ended;
         this.session = null;
@@ -309,8 +330,10 @@ class Feed {
       }
       this.connectedSince = null;
       this.ring.breakRun();
-      if (connectedAt !== null && this.now() - connectedAt >= STABLE_MS) attempt = 0;
-      await this.sleep(this.backoff(attempt++));
+      if (connectedAt !== null && this.now() - connectedAt >= STABLE_MS) {
+        this.attempt = 0;
+      }
+      await this.sleep(this.backoff(this.attempt++));
     }
   }
 
@@ -343,6 +366,8 @@ class Feed {
     if (this.lastError?.code !== problem.code) {
       this.log.warn("pre-wake audio connection failed", { code: problem.code });
     }
+    this.unavailableSince =
+      problem.code === "unavailable" ? (this.unavailableSince ?? this.now()) : null;
     this.lastError = problem;
     this.state = "error";
   }

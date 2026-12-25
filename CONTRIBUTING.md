@@ -66,7 +66,8 @@ minute; the `CI OK` check must pass. Questions go to
 - Any code, documentation text, assets or models from Kiosk Satellite or
   vsWakeWord, and any non-commercially licensed model or dataset.
 - Code that writes to a device, beyond the collection session's
-  temporary wake word settings ([ADR 0020](docs/adr/0020-collection-sessions.md)).
+  temporary wake word settings ([ADR 0020](docs/adr/0020-collection-sessions.md))
+  and the camera stream reset ([ADR 0024](docs/adr/0024-camera-stream-resets.md)).
 
 Contributions are licensed under [Apache-2.0](LICENSE) (section 5: inbound
 = outbound).

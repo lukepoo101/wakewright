@@ -3,9 +3,9 @@ import type { z } from "zod";
 // The Source interface: how the collector talks to one kind of device. The
 // Kiosk Satellite adapter (kiosk/source.ts) is the first implementation;
 // later sources plug in here without the collector changing. A source reads
-// from a device (ADR 0008); its one write is a collection session's change
+// from a device (ADR 0008). It has two writes: a collection session's change
 // of the wake word sensitivity settings, which is always put back
-// (ADR 0020).
+// (ADR 0020), and switching the camera stream off and on (ADR 0024).
 
 /** Why a device call failed; the UI turns each code into advice. */
 export type SourceErrorCode =
@@ -120,6 +120,14 @@ export interface WriteResult {
   errors: Record<string, string>;
 }
 
+/** The device's camera stream settings, read before and after a reset (ADR 0024). */
+export interface CameraStreamState {
+  /** Null when the device has no such setting. */
+  enabled: boolean | null;
+  cameraEnabled: boolean | null;
+  appUptimeSeconds: number | null;
+}
+
 /** A connection to one device. It may cache a login between calls. */
 export interface SourceConnection {
   readState(): Promise<ReportedState>;
@@ -131,6 +139,9 @@ export interface SourceConnection {
   readSettings(keys: readonly string[]): Promise<Record<string, unknown>>;
   /** Writes wake word settings; any other key is refused before anything is sent. */
   writeSettings(values: Record<string, unknown>): Promise<WriteResult>;
+  cameraStream(): Promise<CameraStreamState>;
+  /** Switches the camera stream; writes that one setting (ADR 0024). */
+  setCameraStream(on: boolean): Promise<WriteResult>;
 }
 
 export interface ConnectOptions {
