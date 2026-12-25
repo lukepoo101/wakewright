@@ -123,6 +123,27 @@ export function rtspStatusText(status: Device["rtspStatus"]): string {
   }
 }
 
+/** The automatic stream reset in words, for a device with it turned on. */
+export function streamResetText(
+  reset: Device["streamReset"],
+  time: (iso: string) => string,
+): string {
+  if (!reset) return "On · not needed yet";
+  const at = time(reset.startedAt);
+  if (reset.state === "restoring") return `Resetting the camera stream since ${at}`;
+  if (reset.state === "watching") return `Reset ${at} · waiting for the stream`;
+  switch (reset.outcome) {
+    case "worked":
+      return `On · last reset ${at}, the stream came back`;
+    case "not_helped":
+      return `On · last reset ${at} did not help · next one after ${time(reset.nextAllowedAt)} at the earliest`;
+    case "not_switched":
+      return `On · last try ${at}: the tablet did not switch streaming off · next one after ${time(reset.nextAllowedAt)} at the earliest`;
+    default:
+      return `On · last reset ${at}, result not known`;
+  }
+}
+
 /** What went wrong with the RTSPS connection, and what to do about it. */
 export function rtspAdviceFor(code: string): { title: string; fix: string } {
   switch (code) {

@@ -3,6 +3,7 @@ import {
   ActivationAudioRequest,
   type ActivationAudioData,
   type ActivationsData,
+  CameraSettingKeys,
   type Health,
   LoginRequest,
   type LoginResponse,
@@ -28,7 +29,8 @@ import { encodeWav, levels, type Signal, synthesize } from "./synth.ts";
 // - `PATCH /api/settings` changes the wake word engine, sensitivity and
 //   fine-tune, checked as the device checks them (an option it offers, a
 //   number in range), answering the keys it refused; later clips follow
-//   the new settings and `GET /api/settings` reports them. Any other key
+//   the new settings and `GET /api/settings` reports them. It also switches
+//   the camera stream (`camera.rtsp.enabled`). Any other key
 //   is refused, and every write is recorded in `writes`.
 // - Any other /api call fails.
 //
@@ -72,6 +74,8 @@ export interface FakeKioskOptions {
   /** Starting sensitivity and fine-tune. Default moderately and 0. */
   sensitivity?: FakeSettings["sensitivity"];
   fineTune?: number;
+  /** Called when the camera stream is switched, to act on a fake RTSP server. */
+  onCameraStream?: (on: boolean) => void;
 }
 
 /** The settings a fake device reports; change them with `setSettings`. */
@@ -80,6 +84,8 @@ export interface FakeSettings {
   wakeWords: string[];
   sensitivity: "slightly" | "moderately" | "very";
   fineTune: number;
+  camera: boolean;
+  cameraStream: boolean;
 }
 
 /**
@@ -178,6 +184,8 @@ export function createFakeKiosk(options: FakeKioskOptions = {}): FakeKiosk {
     wakeWords: options.wakeWords ?? [WAKE_WORDS[engine]],
     sensitivity: options.sensitivity ?? "moderately",
     fineTune: options.fineTune ?? 0,
+    camera: true,
+    cameraStream: true,
   };
 
   function makeClip(at: number, nearMiss: boolean, engine = current.engine): Clip {
@@ -392,7 +400,13 @@ export function createFakeKiosk(options: FakeKioskOptions = {}): FakeKiosk {
       current.fineTune = value;
       return null;
     }
-    return "this fake device changes only the wake word sensitivity settings";
+    if (key === CameraSettingKeys.stream) {
+      if (typeof value !== "boolean") return "must be true or false";
+      current.cameraStream = value;
+      options.onCameraStream?.(value);
+      return null;
+    }
+    return "this fake device changes only the wake word sensitivity settings and the camera stream";
   }
 
   function expireTokens() {
@@ -489,6 +503,18 @@ function settings(diagnostics: boolean, current: FakeSettings): SettingsResponse
       value: current.fineTune,
       min: -10,
       max: 10,
+    },
+    {
+      key: CameraSettingKeys.camera,
+      type: "boolean",
+      title: "Enable camera",
+      value: current.camera,
+    },
+    {
+      key: CameraSettingKeys.stream,
+      type: "boolean",
+      title: "Enable camera streaming",
+      value: current.cameraStream,
     },
     { key: "screen.brightness", type: "number", title: "Brightness", value: 80 },
   ];

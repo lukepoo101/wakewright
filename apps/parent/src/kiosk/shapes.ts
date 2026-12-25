@@ -6,9 +6,10 @@ import { z } from "zod";
 // responses from them, so the two cannot drift apart silently.
 //
 // Wakewright reads from a device: login, health, settings, the wake word
-// diagnostics list and clip audio. Its one write is `PATCH /api/settings`
-// of the three wake word sensitivity settings, made only by a collection
-// session the user starts (ADR 0020).
+// diagnostics list and clip audio. It writes, with `PATCH /api/settings`,
+// only the three wake word sensitivity settings, in a collection session the
+// user starts (ADR 0020), and the camera stream switch, in a stream reset the
+// user allowed (ADR 0024).
 
 /** `POST /api/login`. `ttl_days` asks for a longer-lived token. */
 export const LoginRequest = z.object({
@@ -127,6 +128,12 @@ export const WakeSettingKeys = {
   wakeWords: "voice.wake_words",
   sensitivity: "voice.wake_word_sensitivity",
   fineTune: "voice.wake_word_fine_tune",
+} as const;
+
+/** The device camera and its RTSP stream: read, and `stream` written, by a stream reset (ADR 0024). */
+export const CameraSettingKeys = {
+  camera: "camera.enabled",
+  stream: "camera.rtsp.enabled",
 } as const;
 
 /**

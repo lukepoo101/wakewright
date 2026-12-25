@@ -37,6 +37,8 @@ export interface RtspSettingsInput {
   tlsFingerprintSha256: string | null;
   /** Leave out to keep the stored choice; a new address or port turns it off. */
   contextRecordings?: boolean;
+  /** Leave out to keep the stored choice; a new address or port turns it off. */
+  autoReset?: boolean;
 }
 
 type SecretKind = "device_password" | "rtsp_password";
@@ -69,14 +71,23 @@ export class Devices {
     return id;
   }
 
+  /**
+   * Saves edited settings. `blocked` is asked last, with nothing awaited
+   * between it and the save; if it says yes, nothing is saved.
+   */
   async update(
     device: DeviceRow,
     d: { name: string; config: unknown; password: string | undefined },
-  ): Promise<void> {
+    blocked: () => boolean = () => false,
+  ): Promise<boolean> {
     const at = new Date().toISOString();
     const configJson = JSON.stringify(d.config);
     const secretId =
       d.password === undefined ? null : await this.storePassword("device_password", d.password, at);
+    if (blocked()) {
+      deleteUnusedSecrets(this.db);
+      return false;
+    }
     updateDevice(this.db, device.id, {
       name: d.name,
       configJson,
@@ -85,6 +96,7 @@ export class Devices {
       reset: configJson !== device.config_json,
     });
     deleteUnusedSecrets(this.db);
+    return true;
   }
 
   remove(device: DeviceRow): void {
@@ -139,6 +151,7 @@ export class Devices {
           preRollSeconds: rtsp.preRollSeconds,
           tlsSha256: rtsp.tlsFingerprintSha256,
           context: rtsp.contextRecordings ?? null,
+          autoReset: rtsp.autoReset ?? null,
           secretId,
         },
         at,

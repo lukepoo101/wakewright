@@ -18,9 +18,9 @@ import {
 
 // A small client for the Kiosk Satellite REST API (port 2324). It calls
 // the read surface (login, health, settings and the two wake word
-// diagnostics commands) and one write, `PATCH /api/settings`, which only a
-// collection session uses, for the wake word sensitivity settings
-// (ADR 0020). It logs in with the device's admin password, keeps the token
+// diagnostics commands) and one write, `PATCH /api/settings`, used by a
+// collection session for the wake word sensitivity settings (ADR 0020) and
+// by a camera stream reset for `camera.rtsp.enabled` (ADR 0024). It logs in with the device's admin password, keeps the token
 // (asked for with a one-day lifetime) and logs in again once when the
 // device answers 401.
 
@@ -64,8 +64,8 @@ export class KioskClient {
   }
 
   /**
-   * `PATCH /api/settings`. Callers pass only the wake word settings a
-   * collection session may change (kiosk/collection-mode.ts checks the keys).
+   * `PATCH /api/settings`. Only kiosk/source.ts calls it, with the wake
+   * word settings a collection session may change or the camera stream switch.
    */
   async patchSettings(values: Record<string, unknown>): Promise<SettingsPatchResponse> {
     const res = await this.authed("PATCH", "/api/settings", values);

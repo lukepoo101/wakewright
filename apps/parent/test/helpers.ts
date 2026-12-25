@@ -20,6 +20,7 @@ import { createLogger, type Logger } from "../src/log.ts";
 import { Prewake } from "../src/prewake.ts";
 import { openPause } from "../src/db/collection.ts";
 import { CollectionSessions } from "../src/sessions.ts";
+import { StreamResets } from "../src/stream-resets.ts";
 import type { DeclaredWorker } from "../src/config.ts";
 import { Workers } from "../src/workers.ts";
 
@@ -55,6 +56,7 @@ export interface Parts {
   workers: Workers;
   sessions: CollectionSessions;
   rtsp: RtspManager;
+  streamResets: StreamResets;
   contexts: ContextRecordings;
   prewake: Prewake;
   dataDir: string;
@@ -77,6 +79,8 @@ export async function testParts(
     rtspClient?: RtspClientOptions;
     /** The rings' clock. */
     ringNow?: () => number;
+    /** The clock for their and the stream resets' durations; ringNow unless given. */
+    monotonic?: () => number;
     /** Where the slicer reads rings from, instead of the RTSP manager. */
     rings?: { access(deviceId: string): RingAccess | null };
   } = {},
@@ -134,8 +138,19 @@ export async function testParts(
     log: options.log ?? quietLog,
     paused: () => openPause(db) !== null,
     now: options.ringNow,
+    monotonic: options.monotonic ?? options.ringNow,
     client: options.rtspClient ?? { timeoutMs: 2000, describeTimeoutMs: 2000 },
     backoff: { minMs: 20, maxMs: 200, userFixMs: 200 },
+  });
+  // Not started either: tests drive it with tick(), and start() for a restart.
+  const streamResets = new StreamResets({
+    db,
+    devices,
+    rtsp,
+    log: options.log ?? quietLog,
+    now: options.ringNow,
+    monotonic: options.monotonic ?? options.ringNow,
+    offMs: 0,
   });
   const contexts = new ContextRecordings({
     db,
@@ -166,6 +181,7 @@ export async function testParts(
     workers,
     sessions,
     rtsp,
+    streamResets,
     contexts,
     prewake,
     dataDir,
@@ -183,6 +199,7 @@ export async function testApi(
     log?: Logger;
     rtspClient?: RtspClientOptions;
     ringNow?: () => number;
+    monotonic?: () => number;
     rings?: { access(deviceId: string): RingAccess | null };
   } = {},
 ) {

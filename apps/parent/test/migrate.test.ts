@@ -445,6 +445,7 @@ describe("0009: pre-wake misses rebuild clips", () => {
 });
 
 describe("0010: context recordings", () => {
+  const v10 = migrations.slice(0, 10);
   // A 0.6.0 database (schema 9) with a judged clip and the ring on.
   function v9Database() {
     const db = openDatabase(":memory:");
@@ -490,7 +491,7 @@ describe("0010: context recordings", () => {
   test("adds the setting, off, and changes nothing else", () => {
     const db = v9Database();
     const before = dump(db);
-    expect(migrate(db)).toMatchObject({ from: 9, to: 10 });
+    expect(migrate(db, { list: v10 })).toMatchObject({ from: 9, to: 10 });
     const after = dump(db);
     expect(after.clips).toEqual(before.clips);
     expect(after.results).toEqual(before.results);
@@ -501,7 +502,7 @@ describe("0010: context recordings", () => {
 
   test("a row is a whole recording or a reason, and goes with its clip", () => {
     const db = v9Database();
-    migrate(db);
+    migrate(db, { list: v10 });
     db.run(contextBlob);
     for (const values of [
       "('c1', NULL, NULL, NULL, NULL, NULL, NULL, NULL, 't')", // neither
@@ -528,7 +529,7 @@ describe("0010: context recordings", () => {
     const db = v9Database();
     const before = dump(db);
     const old = migrations.slice(0, 9);
-    migrate(db);
+    migrate(db, { list: v10 });
     db.run(contextBlob);
     db.run(saved);
     expect(() => migrate(db, { list: old })).toThrow(/newer than this build knows/);
@@ -540,12 +541,12 @@ describe("0010: context recordings", () => {
     expect(db.query("PRAGMA foreign_key_check").all()).toEqual([]);
     expect(migrate(db, { list: old })).toEqual({ from: 9, to: 9 });
     // And forward again later.
-    expect(migrate(db)).toMatchObject({ from: 9, to: 10 });
+    expect(migrate(db, { list: v10 })).toMatchObject({ from: 9, to: 10 });
   });
 
   test("the way back keeps a recording's file that is also a clip's own audio", async () => {
     const db = v9Database();
-    migrate(db);
+    migrate(db, { list: v10 });
     db.run(contextBlob);
     db.run(saved);
     db.run("UPDATE clips SET audio_sha256 = 'cc' WHERE id = 'c1'");
@@ -569,4 +570,61 @@ describe("0010: context recordings", () => {
     expect(blocks).toHaveLength(2);
     return blocks as [string, string];
   }
+});
+
+describe("0011: camera stream resets", () => {
+  function v10Database() {
+    const db = openDatabase(":memory:");
+    migrate(db, { list: migrations.slice(0, 10) });
+    db.run(
+      `INSERT INTO devices (id, name, source, config_json, rtsp_enabled, rtsp_port, rtsp_username,
+         rtsp_context, created_at, updated_at)
+       VALUES ('d1', 'Test', 'kiosk_satellite', '{}', 1, 8554, 'u', 1, 't', 't')`,
+    );
+    return db;
+  }
+  const dump = (db: ReturnType<typeof openDatabase>) => ({
+    schema: db.query("SELECT type, name, sql FROM sqlite_master ORDER BY type, name").all(),
+    devices: db.query("SELECT * FROM devices").all(),
+  });
+
+  test("adds the option, off, and changes nothing else", () => {
+    const db = v10Database();
+    const [before] = dump(db).devices as object[];
+    expect(migrate(db)).toMatchObject({ from: 10, to: 11 });
+    expect(dump(db).devices).toEqual([{ ...before, rtsp_auto_reset: 0 }]);
+  });
+
+  test("allows one unfinished reset per device", () => {
+    const db = v10Database();
+    migrate(db);
+    const add = (id: string) =>
+      db.run(
+        `INSERT INTO stream_resets (id, device_id, target_json, state, unavailable_since, started_at)
+         VALUES (?, 'd1', '{}', 'restoring', 't', 't')`,
+        [id],
+      );
+    add("r1");
+    expect(() => add("r2")).toThrow(/UNIQUE/);
+    expect(() => db.run("UPDATE stream_resets SET state = 'done'")).toThrow(/CHECK/);
+  });
+
+  test("0.7.0 refuses the new schema; the SQL in ADR 0024 takes it back whole", async () => {
+    const db = v10Database();
+    const before = dump(db);
+    const old = migrations.slice(0, 10);
+    migrate(db);
+    expect(() => migrate(db, { list: old })).toThrow(/newer than this build knows/);
+    const adr = await Bun.file(
+      join(import.meta.dir, "../../../docs/adr/0024-camera-stream-resets.md"),
+    ).text();
+    const [check, rollback] = [...adr.matchAll(/```sql\n([\s\S]*?)```/g)].map(
+      (m) => m[1] as string,
+    ) as [string, string];
+    expect(db.query(check).all()).toEqual([]);
+    db.run(rollback);
+    expect(dump(db)).toEqual(before);
+    expect(migrate(db, { list: old })).toEqual({ from: 10, to: 10 });
+    expect(migrate(db)).toMatchObject({ from: 10, to: 11 });
+  });
 });

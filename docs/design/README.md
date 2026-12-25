@@ -36,9 +36,11 @@ The loop it is built towards:
    download with written install instructions.
 
 Wakewright reads from devices ([ADR 0008](../adr/0008-read-only-device-access.md)),
-with one exception: a collection session you start turns one tablet's wake
+with two exceptions. A collection session you start turns one tablet's wake
 word sensitivity up for a time limit and always puts it back
-([ADR 0020](../adr/0020-collection-sessions.md)). You apply any lasting
+([ADR 0020](../adr/0020-collection-sessions.md)). If you turn it on for a
+tablet, a stream reset switches a stuck camera stream off and on
+([ADR 0024](../adr/0024-camera-stream-resets.md)). You apply any lasting
 setting or model yourself.
 
 ## Scope

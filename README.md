@@ -13,9 +13,10 @@ datasets, and train and compare wake word models offline.
 
 It works with [Kiosk Satellite](https://github.com/jxlarrea/kiosk-satellite)
 devices over their HTTP API. Wakewright reads from a device and never
-installs anything on it. The one thing it changes is the wake word
-sensitivity, during a collection session you start, for a time limit, and
-it always puts the settings back and confirms they are back.
+installs anything on it. It changes the wake word sensitivity during a
+collection session you start, for a time limit, and always puts the
+settings back and confirms they are back. If you turn it on for a device,
+it also switches a stuck camera stream off and on.
 
 > **Status: pre-alpha.** Wakewright collects Kiosk Satellite clips,
 > stores them, and lets you browse and play them in a web UI. A worker

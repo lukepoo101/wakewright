@@ -75,6 +75,7 @@ function DeviceForm({ device }: { device?: Device }) {
   const [rtspPassword, setRtspPassword] = useState("");
   const [preRoll, setPreRoll] = useState(String(stored?.preRollSeconds ?? 30));
   const [context, setContext] = useState(stored?.contextRecordings ?? false);
+  const [autoReset, setAutoReset] = useState(stored?.autoReset ?? false);
   const [pin, setPin] = useState(stored?.tlsFingerprintSha256 ?? "");
   const [rtspResult, setRtspResult] = useState<RtspTestResult | null>(null);
   // A stored password goes only to the address it was saved for.
@@ -128,6 +129,7 @@ function DeviceForm({ device }: { device?: Device }) {
           preRollSeconds: Number(preRoll),
           tlsFingerprintSha256: pin.trim() || null,
           contextRecordings: rtspOn && context,
+          autoReset: rtspOn && autoReset,
         }
       : null;
 
@@ -187,6 +189,12 @@ function DeviceForm({ device }: { device?: Device }) {
     if (canSubmit) save.mutate(false);
   };
 
+  // From the last test of what is entered now, or else what the device last reported.
+  const leads =
+    (result?.ok ? result.reported.leader : null) ??
+    (address === device?.baseUrl ? device.reported?.leader : null) ??
+    false;
+
   const saveError = save.error instanceof ApiError ? save.error : null;
   const offline = saveError?.code === "unreachable" || saveError?.code === "timeout";
   const title = device ? `Edit ${device.name}` : "Add a device";
@@ -195,7 +203,7 @@ function DeviceForm({ device }: { device?: Device }) {
     <>
       <PageHeader
         title={title}
-        lead="A Kiosk Satellite device on your network. Wakewright logs in with its remote administration password and reads from it. It changes only the wake word sensitivity, during a collection session you start."
+        lead="A Kiosk Satellite device on your network. Wakewright logs in with its remote administration password and reads from it. It changes only the wake word sensitivity, during a collection session you start, and the camera stream switch, if you turn on stream resets."
       />
       <Card className={styles.card}>
         <form className={styles.form} onSubmit={submit} noValidate>
@@ -216,6 +224,7 @@ function DeviceForm({ device }: { device?: Device }) {
             onChange={(e) => {
               setAddress(e.target.value);
               setContext(false); // chosen for the stream at the old address
+              setAutoReset(false);
               setResult(null); // the last test no longer applies
             }}
             hint={
@@ -257,8 +266,11 @@ function DeviceForm({ device }: { device?: Device }) {
                 checked={rtspOn}
                 onChange={(e) => {
                   setRtspOn(e.target.checked);
-                  // Turning the buffer off turns this off; it is asked for again.
-                  if (!e.target.checked) setContext(false);
+                  // Turning the buffer off turns these off; they are asked for again.
+                  if (!e.target.checked) {
+                    setContext(false);
+                    setAutoReset(false);
+                  }
                   rtspChanged();
                 }}
               />
@@ -286,6 +298,7 @@ function DeviceForm({ device }: { device?: Device }) {
                   onChange={(e) => {
                     setRtspPort(e.target.value);
                     setContext(false); // chosen for the stream at the old port
+                    setAutoReset(false);
                     rtspChanged();
                   }}
                   hint="The camera stream's port in Kiosk Satellite (8554 unless you changed it). The host is always the device's address above."
@@ -364,6 +377,32 @@ function DeviceForm({ device }: { device?: Device }) {
                     Tell the people in the room.
                   </p>
                 </Alert>
+                <label className={styles.choice}>
+                  <input
+                    type="checkbox"
+                    checked={autoReset}
+                    onChange={(e) => setAutoReset(e.target.checked)}
+                  />
+                  Reset the camera stream when it gets stuck
+                </label>
+                <Alert tone="info" title="A workaround that changes a setting on the tablet">
+                  <p>
+                    After its camera drops out, Kiosk Satellite can refuse every viewer until its
+                    camera streaming is switched off and on. When the stream has been unavailable
+                    for 5 minutes and the tablet itself answers, Wakewright does that, at most once
+                    an hour. Other viewers of the stream are cut off for a few seconds. If you
+                    turned streaming off on the tablet, it stays off.
+                  </p>
+                </Alert>
+                {leads && (
+                  <Alert tone="warning" title="This tablet leads a fleet">
+                    <p>
+                      If its fleet profile includes the Camera category, Kiosk Satellite copies the
+                      switch to its followers, so a reset here also switches their streams off and
+                      on. Leave this off, or exclude “Enable camera streaming” from the profile.
+                    </p>
+                  </Alert>
+                )}
                 <div className={styles.results} aria-live="polite">
                   {rtspTest.isError && <Alert tone="error">{errorMessage(rtspTest.error)}</Alert>}
                   {rtspResult && (

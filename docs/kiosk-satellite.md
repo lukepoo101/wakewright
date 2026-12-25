@@ -3,10 +3,11 @@
 Wakewright collects from [Kiosk Satellite](https://github.com/jxlarrea/kiosk-satellite)
 through its remote administration API. It reads: it logs in, reads the
 device's health and settings, lists the saved wake word activations and
-fetches their audio. It never installs anything. The only setting it ever
-changes is the wake word sensitivity, during a
-[collection session](#collection-sessions) you start, and it always puts
-it back.
+fetches their audio. It never installs anything. It changes settings in two
+cases only: the wake word sensitivity during a
+[collection session](#collection-sessions) you start, which it always puts
+back, and the camera stream switch, if you turn on
+[stream resets](#reset-a-stuck-camera-stream-optional).
 
 ## Turn on wake word diagnostics
 
@@ -44,7 +45,8 @@ device card then says "Some clips may have been missed".
 **Pause** in the top bar stops collection. Clips a device saves while
 collection is paused are never stored, even after you resume. Pausing does
 not change anything on the device, except that it ends a running collection
-session, which puts its settings back.
+session, which puts its settings back, and lets a
+[stream reset](#reset-a-stuck-camera-stream-optional) under way finish.
 
 ## Collection sessions
 
@@ -156,7 +158,34 @@ The connection's rules:
 | No TLS connection                                 | Turn on TLS for the camera stream in Kiosk Satellite.                                        |
 | The tablet rejected the RTSP username or password | Enter the streaming username and password set in Kiosk Satellite.                            |
 | The camera stream has no audio                    | Turn on audio for the camera stream.                                                         |
-| The tablet's camera stream could not start        | Check the camera in Kiosk Satellite; Wakewright keeps trying.                                |
+| The tablet's camera stream could not start        | Check the camera in Kiosk Satellite; Wakewright keeps trying. If it stays, see below.        |
+
+### Reset a stuck camera stream (optional)
+
+When its camera drops out a few times, Kiosk Satellite (2026.12.36 and
+earlier) can stop streaming for good: the card keeps saying "The tablet's
+camera stream could not start" although the camera works. Switching **Enable
+camera streaming** off and on in Kiosk Satellite brings it back. This is
+[a fault in the app](https://github.com/jxlarrea/kiosk-satellite/issues/2145);
+the option here is a workaround until it is fixed.
+
+With **Reset the camera stream when it gets stuck** on, under the pre-wake
+buffer's settings, Wakewright does that for you
+([ADR 0024](adr/0024-camera-stream-resets.md)). It is off by default, and
+turns off with the buffer or when you change the tablet's address or RTSP
+port.
+
+- It acts only when the stream has been refused for 5 minutes, the tablet
+  itself answers, and its camera and streaming are on. If you turned either
+  off, Wakewright leaves it off.
+- It never leaves streaming off. If the tablet goes away in between,
+  Wakewright keeps trying, also after a restart, and the card says so.
+- It resets a tablet at most once an hour, and less often while that does not
+  help. **Stream reset** on the card shows the last one and how it went.
+- Other viewers of the stream are cut off for a few seconds.
+- **Fleets:** if the leader's fleet profile includes the **Camera** category,
+  a reset of the leader also switches its followers' streams. Leave the
+  option off there, or exclude the setting from the profile.
 
 ### Context recordings (optional)
 

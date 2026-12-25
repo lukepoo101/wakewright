@@ -26,7 +26,7 @@ parent weighs their votes into an outcome per clip.
             │                                              ▼                              │
             │   collector ──► Source (Kiosk) ──► blob store + bun:sqlite (WAL, /data)     │
             └──────────────────────│───────────────────────────────────────────────────┘
-                                   ▼ HTTP: reads; wake word settings only in a collection session
+                                   ▼ HTTP: reads; writes only as ADRs 0020 and 0024 allow
                        Kiosk Satellite devices (:2324)
 ```
 
@@ -66,8 +66,8 @@ parent weighs their votes into an outcome per clip.
   ([ADR 0011](adr/0011-collecting-clips.md),
   [ADR 0012](adr/0012-device-password-encryption.md)).
 - **Collection sessions** (`sessions.ts`, `db/sessions.ts`,
-  `kiosk/collection-mode.ts`, `/api/v1/collection-sessions`): the one
-  write to a device. For a time limit the user sets, one device runs its
+  `kiosk/collection-mode.ts`, `/api/v1/collection-sessions`): one of two
+  writes to a device. For a time limit the user sets, one device runs its
   most sensitive wake word settings (engine, sensitivity, fine-tune) and
   is polled every 2 s; its clips are tagged with the session. The values
   it changes are saved with a hash before the write, confirmed after it,
@@ -92,6 +92,12 @@ parent weighs their votes into an outcome per clip.
   `contexts.ts` stores the clip with 2 s before and up to 1 s after it as a
   separate file, or the reason it could not. A clean-up deletes the file
   once its clip is gone ([ADR 0023](adr/0023-context-recordings.md)).
+- **Camera stream resets** (`stream-resets.ts`, `db/stream-resets.ts`):
+  opt-in per device, a workaround for a tablet whose stream keeps answering
+  503 after its camera dropped out. After 5 minutes of it, the parent
+  switches `camera.rtsp.enabled` off and on, at most once an hour. The reset
+  is stored first, and "on" is retried until the tablet confirms it, after a
+  crash too ([ADR 0024](adr/0024-camera-stream-resets.md)).
 
 - **Clips**: `/api/v1/clips` lists clips newest first with filters (device,
   kind, engine, time, collection session) and paging; one clip comes with its newer and older neighbours
@@ -184,6 +190,7 @@ apps/parent/          @wakewright/parent: the server
   src/prewake.ts      finding clips in the pre-wake ring; slice jobs for missed wake words
   src/contexts.ts     context recordings: storing, reasons, clean-up
   src/sessions.ts     collection sessions: save, boost, time limit, restore and confirm
+  src/stream-resets.ts switching a stuck camera stream off and on, and never leaving it off
   src/judging.ts      judging: claims and leases, routing, the long poll, results, backoff, tests
   src/judges.ts       judges: instances of advertised types, settings, sealed secrets, the rule
   src/judge-settings.ts checking settings against a type's schema; the settings fingerprint
@@ -241,7 +248,8 @@ with wake word diagnostics on or off that can change (`setSettings()`), new
 clips over time (`hear()`), older clips from an earlier engine handed over
 at start (`history`), the same wake word in two slots, and clips that touch
 full scale at one sample or clip outright, fleet membership, and
-`PATCH /api/settings` of the wake word engine, sensitivity and fine-tune,
+`PATCH /api/settings` of the wake word engine, sensitivity and fine-tune and
+of the camera stream switch,
 checked key by key as the app does and recorded in `writes`.
 Tests inject faults through `faults` (offline, slow, malformed list, invalid
 audio, a download that breaks, a device that answers 503, keys it refuses); `mise run dev` and E2E reach the same
@@ -272,7 +280,7 @@ Architecture decisions are recorded in [adr/](adr/):
 - 0005 [SQLite with plain SQL and numbered migrations](adr/0005-sqlite-and-migrations.md)
 - 0006 [Tooling: Bun, Biome for lint, mise tasks](adr/0006-tooling.md)
 - 0007 [No telemetry](adr/0007-no-telemetry.md)
-- 0008 [Read-only device access](adr/0008-read-only-device-access.md), amended by 0020 and 0022
+- 0008 [Read-only device access](adr/0008-read-only-device-access.md), amended by 0020, 0022 and 0024
 - 0009 [CI checks, fork safety and speed](adr/0009-ci-checks-and-fork-safety.md)
 - 0010 [Releases, changelog and published images](adr/0010-releases-changelog-and-images.md)
 - 0011 [Collecting clips: a Source interface and an idempotent poller](adr/0011-collecting-clips.md)
@@ -286,5 +294,6 @@ Architecture decisions are recorded in [adr/](adr/):
 - 0019 [Configurable, weighted judges: types in the worker, instances in the parent](adr/0019-configurable-weighted-judges.md), amended by 0021
 - 0020 [Collection sessions: the one write to a device](adr/0020-collection-sessions.md)
 - 0021 [Listening judges: asking an audio model about the wake word](adr/0021-listening-judges.md)
-- 0022 [The pre-wake ring: RTSPS audio held in RAM](adr/0022-rtsp-prewake-ring.md), amended by 0023
+- 0022 [The pre-wake ring: RTSPS audio held in RAM](adr/0022-rtsp-prewake-ring.md), amended by 0023 and 0024
 - 0023 [Context recordings: the seconds around a clip](adr/0023-context-recordings.md)
+- 0024 [Camera stream resets: a second write to a device](adr/0024-camera-stream-resets.md)

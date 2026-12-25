@@ -95,6 +95,63 @@ test("a new clip appears and plays with its waveform", async ({ page, request })
   await expect(page.getByText(/^0\.\d\d s \/ 3\.00 s$/)).not.toBeVisible({ timeout: 5_000 });
 });
 
+test("stream resets: off by default, only with the buffer, and shown on the device", async ({
+  page,
+}) => {
+  await signIn(page);
+  await page.goto("/devices");
+  await page.getByRole("link", { name: "Edit Kitchen" }).click();
+  const buffer = page.getByLabel(/^Keep the last 30 seconds/);
+  const choice = page.getByLabel("Reset the camera stream when it gets stuck");
+  await expect(choice).toHaveCount(0); // needs the buffer
+  await buffer.check();
+  await expect(choice).not.toBeChecked();
+  await expect(page.getByText("This tablet leads a fleet")).toHaveCount(0);
+  await expect(
+    page.getByText("If you turned streaming off on the tablet, it stays off."),
+  ).toBeVisible();
+  await choice.check();
+  await buffer.uncheck();
+  await buffer.check();
+  await expect(choice).not.toBeChecked();
+
+  // The device card, with the parent's answer filled in.
+  await page.route("**/api/v1/devices", async (route) => {
+    const answer = await route.fetch();
+    const body = await answer.json();
+    Object.assign(body.devices[0], {
+      reported: { ...body.devices[0].reported, leader: true },
+      rtsp: {
+        enabled: true,
+        port: 8554,
+        username: "viewer",
+        passwordSet: true,
+        preRollSeconds: 30,
+        tlsFingerprintSha256: null,
+        contextRecordings: false,
+        autoReset: true,
+      },
+      streamReset: {
+        state: "restoring",
+        startedAt: "2026-12-20T10:00:00.000Z",
+        attempts: 2,
+        lastError: "The device did not answer within 10 s.",
+        outcome: null,
+        nextAllowedAt: "2026-12-20T11:00:00.000Z",
+      },
+    });
+    await route.fulfill({ response: answer, json: body });
+  });
+  await page.goto("/devices");
+  await expect(page.getByText(/^Resetting the camera stream since/)).toBeVisible();
+  await expect(page.getByText("Camera streaming may be off on the tablet")).toBeVisible();
+
+  // A tablet that leads a fleet: the form warns beside the option.
+  await page.getByRole("link", { name: "Edit Kitchen" }).click();
+  await expect(choice).toBeChecked();
+  await expect(page.getByText("This tablet leads a fleet")).toBeVisible();
+});
+
 // The fake device's clips never match its generated stream, so the parent's
 // answer is filled in here; the match itself is tested in apps/parent.
 test("context recordings: off by default, chosen per device, and played on the clip page", async ({

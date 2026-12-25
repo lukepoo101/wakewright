@@ -24,7 +24,8 @@ import { checkClipWav, WavError } from "./wav.ts";
 
 // The collector: polls every device on an interval, stores the clips it has
 // not seen and records each device's status. It only reads from devices;
-// collection sessions (sessions.ts) make the one write.
+// collection sessions (sessions.ts) and stream resets (stream-resets.ts)
+// make the writes.
 //
 // - Idempotent: a clip is stored once per (device, source_ref), so a
 //   restart, a retry or two overlapping polls never duplicate it. Nothing is

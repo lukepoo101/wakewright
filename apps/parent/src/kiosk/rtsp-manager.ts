@@ -72,6 +72,8 @@ export interface RtspManagerOptions {
   /** Whether collection is paused now. */
   paused: () => boolean;
   now?: () => number;
+  /** A clock that never jumps, for durations; performance.now by default. */
+  monotonic?: () => number;
   client?: RtspClientOptions;
   /** Backoff bounds, shortened by tests. */
   backoff?: { minMs: number; maxMs: number; userFixMs: number };
@@ -187,6 +189,19 @@ export class RtspManager {
     this.stopListeners.add(listener);
   }
 
+  /**
+   * For how many ms every connection attempt has found the camera stream
+   * unavailable (503); null when the last one found anything else.
+   */
+  unavailableForMs(deviceId: string): number | null {
+    return this.feeds.get(deviceId)?.unavailableForMs() ?? null;
+  }
+
+  /** Connects now instead of at the next backoff. */
+  retry(deviceId: string): void {
+    this.feeds.get(deviceId)?.retry();
+  }
+
   /** Tests settings without keeping anything: TLS, Digest, DESCRIBE, SETUP, TEARDOWN. */
   probe(target: RtspTarget): Promise<ProbeResult> {
     return probeRtsp(target, this.options.client);
@@ -214,8 +229,12 @@ class Feed {
   readonly preRollSeconds: number;
   /** The stream's AudioSpecificConfig, from the last DESCRIBE. */
   config: Uint8Array | null = null;
+  /** On the monotonic clock, as are all durations here. */
+  private unavailableSince: number | null = null;
+  private attempt = 0;
   private readonly log: Logger;
   private readonly now: () => number;
+  private readonly monotonic: () => number;
   private session: RtspSession | null = null;
   private stopped = false;
   private state: RtspState = "connecting";
@@ -233,6 +252,7 @@ class Feed {
     this.ring = new RtspRing(this.preRollSeconds);
     this.log = options.log.child({ device: device.id });
     this.now = options.now ?? Date.now;
+    this.monotonic = options.monotonic ?? (() => performance.now());
   }
 
   start(): void {
@@ -262,6 +282,16 @@ class Feed {
     this.connectedSince = null;
   }
 
+  unavailableForMs(): number | null {
+    return this.unavailableSince === null ? null : this.monotonic() - this.unavailableSince;
+  }
+
+  retry(): void {
+    this.attempt = 0;
+    if (this.timer) clearTimeout(this.timer);
+    this.wake?.();
+  }
+
   dropStale(): void {
     const newest = this.ring.newestWallMs();
     if (newest === null || this.now() - newest < STALE_MS) return;
@@ -270,7 +300,6 @@ class Feed {
   }
 
   private async run(): Promise<void> {
-    let attempt = 0;
     while (!this.stopped) {
       this.state = "connecting";
       let connectedAt: number | null = null;
@@ -292,10 +321,11 @@ class Feed {
         await session.setup();
         await session.play();
         if (this.stopped) break;
-        connectedAt = this.now();
-        this.connectedSince = connectedAt;
+        connectedAt = this.monotonic();
+        this.connectedSince = this.now();
         this.state = "connected";
         this.lastError = null;
+        this.unavailableSince = null;
         this.log.info("pre-wake audio connected", { trust: session.trust });
         const reason = await session.ended;
         this.session = null;
@@ -309,8 +339,10 @@ class Feed {
       }
       this.connectedSince = null;
       this.ring.breakRun();
-      if (connectedAt !== null && this.now() - connectedAt >= STABLE_MS) attempt = 0;
-      await this.sleep(this.backoff(attempt++));
+      if (connectedAt !== null && this.monotonic() - connectedAt >= STABLE_MS) {
+        this.attempt = 0;
+      }
+      await this.sleep(this.backoff(this.attempt++));
     }
   }
 
@@ -343,6 +375,8 @@ class Feed {
     if (this.lastError?.code !== problem.code) {
       this.log.warn("pre-wake audio connection failed", { code: problem.code });
     }
+    this.unavailableSince =
+      problem.code === "unavailable" ? (this.unavailableSince ?? this.monotonic()) : null;
     this.lastError = problem;
     this.state = "error";
   }

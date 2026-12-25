@@ -379,7 +379,8 @@ describe("context recordings", () => {
     expect(t.prewake.size).toBe(2);
     // The clip's middle on the device's clock; 30 s + 3 s + 6 s before, 3 s + 6 s after.
     const middle = END + SKEW - 1500;
-    expect(look.mock.calls).toEqual([
+    // Each clip's file is read on its own, so either may come first.
+    expect(look.mock.calls.toSorted((a, b) => a[0] - b[0])).toEqual([
       [middle - 9000, 39_000, 9000],
       [middle, 39_000, 9000],
     ]);

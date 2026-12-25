@@ -1,5 +1,6 @@
 import { z } from "zod";
 import {
+  type CameraStreamState,
   type ClipEntry,
   type CollectionOptions,
   type PollResult,
@@ -11,7 +12,12 @@ import {
 } from "../source.ts";
 import { KioskClient } from "./client.ts";
 import { COLLECTION_KEYS, collectionOptions } from "./collection-mode.ts";
-import { type Activation, type SettingEntry, WakeSettingKeys } from "./shapes.ts";
+import {
+  type Activation,
+  CameraSettingKeys,
+  type SettingEntry,
+  WakeSettingKeys,
+} from "./shapes.ts";
 
 // The Kiosk Satellite source. A device keeps its last 10 activations and
 // last 10 near misses ("wake word diagnostics"), newest first; each poll
@@ -129,6 +135,23 @@ class KioskConnection implements SourceConnection {
     }
     if (Object.keys(values).length === 0) return { rejected: [], errors: {} };
     const answer = await this.client.patchSettings(values);
+    return { rejected: answer.rejected, errors: answer.errors ?? {} };
+  }
+
+  async cameraStream(): Promise<CameraStreamState> {
+    const health = await this.client.health();
+    const keys = [CameraSettingKeys.stream, CameraSettingKeys.camera];
+    const values = await this.readSettings(keys);
+    const flag = (key: string) => (typeof values[key] === "boolean" ? values[key] : null);
+    return {
+      enabled: flag(CameraSettingKeys.stream),
+      cameraEnabled: flag(CameraSettingKeys.camera),
+      appUptimeSeconds: health.uptime?.app ?? null,
+    };
+  }
+
+  async setCameraStream(on: boolean): Promise<WriteResult> {
+    const answer = await this.client.patchSettings({ [CameraSettingKeys.stream]: on });
     return { rejected: answer.rejected, errors: answer.errors ?? {} };
   }
 

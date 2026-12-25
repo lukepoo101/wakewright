@@ -18,6 +18,7 @@ import { ContextRecordings } from "./contexts.ts";
 import { Prewake } from "./prewake.ts";
 import { openPause } from "./db/collection.ts";
 import { CollectionSessions } from "./sessions.ts";
+import { StreamResets } from "./stream-resets.ts";
 import type { Logger } from "./log.ts";
 import { Workers } from "./workers.ts";
 
@@ -110,6 +111,8 @@ export async function boot(config: Config, log: Logger): Promise<Booted> {
     onChange: (deviceId) => collector.wake(deviceId),
   });
 
+  const streamResets = new StreamResets({ db, devices, rtsp, log });
+
   const api = createApi({
     db,
     auth,
@@ -119,6 +122,7 @@ export async function boot(config: Config, log: Logger): Promise<Booted> {
     judges,
     workers,
     sessions,
+    streamResets,
     rtsp,
     prewake,
     blobs,
@@ -131,6 +135,7 @@ export async function boot(config: Config, log: Logger): Promise<Booted> {
   contexts.start();
   collector.start();
   rtsp.start();
+  streamResets.start();
   const backups = Bun.cron("30 3 * * *", () => {
     try {
       const path = backupDatabase(db, join(dataDir, "backups"));
@@ -154,6 +159,8 @@ export async function boot(config: Config, log: Logger): Promise<Booted> {
     judging,
     drain: () => judging.close(),
     async stop() {
+      // First: a reset under way turns streaming on before the rings close.
+      await streamResets.stop();
       rtsp.stop();
       prewake.stop();
       contexts.stop();
