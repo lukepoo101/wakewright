@@ -109,9 +109,8 @@ records the decision.
 When the tablet misses a wake word, people usually say it again, so the
 missed attempt is in the seconds before the clip that fired. The device
 keeps no audio of them. With the pre-wake buffer on, Wakewright holds a
-device's most recent audio in memory so that a later version can find
-those misses. This version only holds it: nothing is saved or judged from
-it yet ([ADR 0022](adr/0022-rtsp-prewake-ring.md)).
+device's most recent audio in memory and, after each wake word, looks
+through it for ones the tablet missed ([ADR 0022](adr/0022-rtsp-prewake-ring.md)).
 
 It is off by default. To turn it on:
 
@@ -140,7 +139,8 @@ The connection's rules:
 - **What it holds:** audio only, never video. The **Seconds before a wake
   word to keep** setting (10 to 60, default 30) plus 20 seconds, in memory.
 - **When it is dropped:** at once when you pause collection, turn the
-  buffer off, change its settings, remove the device or stop Wakewright.
+  buffer off, change its settings, remove the device or stop Wakewright,
+  and once nothing new has come from the stream for 6 minutes.
 - **The camera stays on.** Kiosk Satellite starts the camera for any
   stream client and keeps it running while Wakewright is connected, so
   the tablet uses more power and the camera is in use. Tell the people in
@@ -157,6 +157,32 @@ The connection's rules:
 | The tablet rejected the RTSP username or password | Enter the streaming username and password set in Kiosk Satellite.                            |
 | The camera stream has no audio                    | Turn on audio for the camera stream.                                                         |
 | The tablet's camera stream could not start        | Check the camera in Kiosk Satellite; Wakewright keeps trying.                                |
+
+### Context recordings (optional)
+
+A clip ends the moment the tablet decides, often right on the wake word.
+With **Save a context recording with each new clip** on, under the pre-wake
+buffer's settings, Wakewright also stores each new wake word and near miss
+with 2 seconds before it and up to 1 second after it
+([ADR 0023](adr/0023-context-recordings.md)).
+
+> **This saves the start of commands and other people's speech.** Tell the
+> people in the room, and read [privacy.md](privacy.md) first. It is off by
+> default. Turning the buffer off, or changing the tablet's address or RTSP
+> port, turns it off again.
+
+- The clip page plays the recording under the clip, or says why there is
+  none. The usual reasons are that the camera stream was not connected, or
+  that its audio had a gap.
+- The clip itself does not change, and judges hear only the clip.
+- The recording comes from the camera stream's 32 kbit/s AAC, not the
+  tablet's own clip. Label it as such (`audioOrigin`) if you train on it.
+- Clips collected before you turned it on have no recording.
+
+Scripts can read `context` from `GET /api/v1/clips` and fetch the audio from
+`GET /api/v1/clips/{id}/context/audio`, with the same sign-in as the clip's
+own audio. `clipStartSample` and `clipEndSample` say where the clip sits in
+it, and `afterMs` how much audio really follows it.
 
 ## What a clip shows
 

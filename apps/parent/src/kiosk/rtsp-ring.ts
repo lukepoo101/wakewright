@@ -32,6 +32,8 @@ interface Run {
 }
 
 export interface RingSnapshot {
+  /** The run it was cut from; ids are never reused within a ring. */
+  runId: number;
   /** Raw AAC access units, copies, oldest first, with no gaps between them. */
   units: Uint8Array[];
   /** The RTP timestamp of the first unit. */
@@ -184,22 +186,7 @@ export class RtspRing {
    * Null when no buffered run contains the moment.
    */
   snapshotContiguous(aroundWallMs: number, preRollMs: number, postRollMs = 0): RingSnapshot | null {
-    // The run whose span [first unit's start, last unit's end) contains the
-    // moment. Units within a run may sit a few samples apart (capture
-    // jitter), so the span is matched rather than single units.
-    const spans = new Map<number, { start: number; end: number }>();
-    for (let n = 0; n < this.count; n++) {
-      const i = this.index(n);
-      const runId = this.runOf[i] ?? 0;
-      const start = this.wallOf(i);
-      const span = spans.get(runId);
-      if (span) span.end = Math.max(span.end, start + FRAME_MS);
-      else spans.set(runId, { start, end: start + FRAME_MS });
-    }
-    let target: number | null = null;
-    for (const [runId, span] of spans) {
-      if (span.start <= aroundWallMs && aroundWallMs < span.end) target = runId;
-    }
+    const target = this.runAt(aroundWallMs);
     if (target === null) return null;
     const from = aroundWallMs - preRollMs;
     const to = aroundWallMs + postRollMs;
@@ -220,6 +207,7 @@ export class RtspRing {
     const run = this.runs.get(target);
     const firstSample = this.sampleOf[first] ?? 0;
     return {
+      runId: target,
       units: picked.map((i) => {
         const at = this.offsetOf[i] ?? 0;
         return this.bytes.slice(at, at + (this.lengthOf[i] ?? 0));
@@ -232,6 +220,32 @@ export class RtspRing {
         : null,
       complete: runStart <= from && runEnd >= to,
     };
+  }
+
+  /** The id of the unbroken run that holds the moment (parent wall clock), or null. */
+  runAt(atWallMs: number): number | null {
+    // The run whose span [first unit's start, last unit's end) contains the
+    // moment. Units within a run may sit a few samples apart (capture
+    // jitter), so the span is matched rather than single units.
+    const spans = new Map<number, { start: number; end: number }>();
+    for (let n = 0; n < this.count; n++) {
+      const i = this.index(n);
+      const runId = this.runOf[i] ?? 0;
+      const start = this.wallOf(i);
+      const span = spans.get(runId);
+      if (span) span.end = Math.max(span.end, start + FRAME_MS);
+      else spans.set(runId, { start, end: start + FRAME_MS });
+    }
+    let target: number | null = null;
+    for (const [runId, span] of spans) {
+      if (span.start <= atWallMs && atWallMs < span.end) target = runId;
+    }
+    return target;
+  }
+
+  /** The id of the run the newest unit belongs to, or null when empty. */
+  newestRun(): number | null {
+    return this.count === 0 ? null : (this.runOf[this.index(this.count - 1)] ?? null);
   }
 
   /** Zeroes every byte and forgets every unit and run. */

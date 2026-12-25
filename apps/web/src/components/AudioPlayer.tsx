@@ -28,11 +28,17 @@ function seconds(s: number): string {
 export function AudioPlayer({
   url,
   label,
+  height = 112,
+  name = "Waveform",
   ref,
 }: {
   url: string;
   /** What is playing, for the play button's accessible name. */
   label: string;
+  /** The waveform's height in pixels. */
+  height?: number;
+  /** What the waveform is called, when a page has more than one. */
+  name?: string;
   ref?: Ref<AudioPlayerHandle>;
 }) {
   const container = useRef<HTMLDivElement>(null);
@@ -52,7 +58,7 @@ export function AudioPlayer({
     const ws = WaveSurfer.create({
       container: container.current,
       url,
-      height: 112,
+      height,
       barWidth: 2,
       barGap: 1,
       barRadius: 2,
@@ -88,18 +94,18 @@ export function AudioPlayer({
       ws.destroy();
       wave.current = null;
     };
-  }, [url]);
+  }, [url, height]);
 
   useImperativeHandle(ref, () => ({ toggle: () => void wave.current?.playPause() }), []);
 
   return (
     <div className={styles.player}>
-      <div className={styles.waveWrap}>
+      <div className={styles.waveWrap} style={{ minHeight: height }}>
         <div
           ref={container}
           className={styles.wave}
           role="img"
-          aria-label={ready ? `Waveform, ${seconds(duration)}` : "Waveform loading"}
+          aria-label={ready ? `${name}, ${seconds(duration)}` : `${name} loading`}
         />
         {!ready && !failed && <div className={styles.placeholder} aria-hidden="true" />}
         {failed && (

@@ -1,4 +1,4 @@
-import { expect, type Page, test } from "@playwright/test";
+import { expect, type Page, type Route, test } from "@playwright/test";
 import { decodePairing } from "../../apps/parent/src/pairing.ts";
 import { scoreNumbers } from "../../apps/web/src/score.ts";
 import { DEFAULT_RULE, weigh } from "../../apps/parent/src/outcome.ts";
@@ -93,6 +93,75 @@ test("a new clip appears and plays with its waveform", async ({ page, request })
   await page.getByRole("button", { name: /^Play / }).click();
   await expect(page.getByRole("button", { name: /^Pause / })).toBeVisible();
   await expect(page.getByText(/^0\.\d\d s \/ 3\.00 s$/)).not.toBeVisible({ timeout: 5_000 });
+});
+
+// The fake device's clips never match its generated stream, so the parent's
+// answer is filled in here; the match itself is tested in apps/parent.
+test("context recordings: off by default, chosen per device, and played on the clip page", async ({
+  page,
+}) => {
+  await signIn(page);
+  await page.goto("/devices");
+  await page.getByRole("link", { name: "Edit Kitchen" }).click();
+  const choice = page.getByLabel(/^Save a context recording with each new clip/);
+  await expect(choice).toHaveCount(0); // needs the buffer
+  await page.getByLabel(/^Keep the last 30 seconds/).check();
+  await expect(choice).not.toBeChecked();
+  await expect(page.getByText("the start of commands and other people's speech")).toBeVisible();
+  await choice.check();
+  await page.getByLabel(/^Keep the last 30 seconds/).uncheck();
+  await page.getByLabel(/^Keep the last 30 seconds/).check();
+  await expect(choice).not.toBeChecked();
+  // Chosen for one address and port, so editing either asks again.
+  for (const field of ["Address", "RTSP port"]) {
+    await choice.check();
+    await page.getByLabel(field, { exact: true }).press("End");
+    await page.getByLabel(field, { exact: true }).press("1");
+    await expect(choice).not.toBeChecked();
+  }
+
+  const { clips } = await (await page.request.get("/api/v1/clips")).json();
+  const id = clips[0].id as string;
+  expect(clips[0].context).toBeNull();
+  expect((await page.request.get(`/api/v1/clips/${id}/context/audio`)).status()).toBe(404);
+  await page.goto(`/clips/${id}`);
+  await expect(page.getByRole("heading", { name: "What the device reported" })).toBeVisible();
+  await expect(page.getByRole("heading", { name: "Context recording" })).toHaveCount(0);
+
+  let context: object = { status: "not_saved", reason: "gap", beforeMs: null, afterMs: null };
+  await page.route(`**/api/v1/clips/${id}?*`, answer);
+  await page.route(`**/api/v1/clips/${id}`, answer);
+  async function answer(route: Route) {
+    const res = await route.fetch();
+    const body = await res.json();
+    await route.fulfill({ response: res, json: { ...body, clip: { ...body.clip, context } } });
+  }
+  await page.reload();
+  await expect(page.getByText("Not saved. The stream's audio was broken")).toBeVisible();
+
+  context = {
+    status: "saved",
+    reason: null,
+    audioOrigin: "rtsp_aac_32k",
+    beforeMs: 2000,
+    afterMs: 640,
+    matchCorrelation: 0.987,
+  };
+  const wav = await (await page.request.get(`/api/v1/clips/${id}/audio`)).body();
+  await page.route(`**/api/v1/clips/${id}/context/audio`, (route) =>
+    route.fulfill({ contentType: "audio/wav", body: wav }),
+  );
+  await page.reload();
+  await expect(
+    page.getByText(/2\.00 s before the clip, the clip, and 0\.64 s after/),
+  ).toBeVisible();
+  await expect(page.getByRole("img", { name: /^Context waveform, 3\.00 s$/ })).toBeVisible();
+  await page.getByRole("button", { name: "Play context recording" }).click();
+  await expect(page.getByRole("button", { name: "Pause context recording" })).toBeVisible();
+  await expect(page.getByRole("link", { name: "Download context WAV" })).toHaveAttribute(
+    "href",
+    `/api/v1/clips/${id}/context/audio?download=1`,
+  );
 });
 
 type Clip = { id: string; wakeWord: string; judging: { outcome: string } };

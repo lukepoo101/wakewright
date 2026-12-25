@@ -83,8 +83,15 @@ parent weighs their votes into an outcome per clip.
 
   It holds the last (pre-roll + 20) seconds of AAC in a RAM ring, split
   into contiguous RTP runs. `rtsp-manager.ts` closes it and zeroes it on
-  pause, turn-off, removal and shutdown. Nothing is stored
-  ([ADR 0022](adr/0022-rtsp-prewake-ring.md)).
+  pause, turn-off, removal and shutdown, and when its audio is too old for
+  any clip to match ([ADR 0022](adr/0022-rtsp-prewake-ring.md)).
+
+- **Context recordings** (`contexts.ts`, `db/contexts.ts`): opt-in per
+  device, on top of the ring. `prewake.ts` matches each new fired or
+  near-miss clip to the ring, decoding once for all clips of a poll, and
+  `contexts.ts` stores the clip with 2 s before and up to 1 s after it as a
+  separate file, or the reason it could not. A clean-up deletes the file
+  once its clip is gone ([ADR 0023](adr/0023-context-recordings.md)).
 
 - **Clips**: `/api/v1/clips` lists clips newest first with filters (device,
   kind, engine, time, collection session) and paging; one clip comes with its newer and older neighbours
@@ -174,6 +181,8 @@ apps/parent/          @wakewright/parent: the server
   src/auth.ts         admin account, sessions, login throttle
   src/source.ts       the Source interface every kind of device implements
   src/ingest.ts       the collector: polling, storing clips, status, pause
+  src/prewake.ts      finding clips in the pre-wake ring; slice jobs for missed wake words
+  src/contexts.ts     context recordings: storing, reasons, clean-up
   src/sessions.ts     collection sessions: save, boost, time limit, restore and confirm
   src/judging.ts      judging: claims and leases, routing, the long poll, results, backoff, tests
   src/judges.ts       judges: instances of advertised types, settings, sealed secrets, the rule
@@ -277,4 +286,5 @@ Architecture decisions are recorded in [adr/](adr/):
 - 0019 [Configurable, weighted judges: types in the worker, instances in the parent](adr/0019-configurable-weighted-judges.md), amended by 0021
 - 0020 [Collection sessions: the one write to a device](adr/0020-collection-sessions.md)
 - 0021 [Listening judges: asking an audio model about the wake word](adr/0021-listening-judges.md)
-- 0022 [The pre-wake ring: RTSPS audio held in RAM](adr/0022-rtsp-prewake-ring.md)
+- 0022 [The pre-wake ring: RTSPS audio held in RAM](adr/0022-rtsp-prewake-ring.md), amended by 0023
+- 0023 [Context recordings: the seconds around a clip](adr/0023-context-recordings.md)

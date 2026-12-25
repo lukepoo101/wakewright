@@ -9,6 +9,7 @@ import type { AuthMode } from "../src/config.ts";
 import { SecretBox } from "../src/crypto.ts";
 import { openDatabase } from "../src/db/db.ts";
 import { migrate } from "../src/db/migrate.ts";
+import { ContextRecordings } from "../src/contexts.ts";
 import { Devices } from "../src/devices.ts";
 import { Collector } from "../src/ingest.ts";
 import { Judges } from "../src/judges.ts";
@@ -54,6 +55,7 @@ export interface Parts {
   workers: Workers;
   sessions: CollectionSessions;
   rtsp: RtspManager;
+  contexts: ContextRecordings;
   prewake: Prewake;
   dataDir: string;
 }
@@ -73,6 +75,8 @@ export async function testParts(
     log?: Logger;
     /** The pre-wake rings' client (a test CA, short timeouts). */
     rtspClient?: RtspClientOptions;
+    /** The rings' clock. */
+    ringNow?: () => number;
     /** Where the slicer reads rings from, instead of the RTSP manager. */
     rings?: { access(deviceId: string): RingAccess | null };
   } = {},
@@ -129,12 +133,20 @@ export async function testParts(
     devices,
     log: options.log ?? quietLog,
     paused: () => openPause(db) !== null,
+    now: options.ringNow,
     client: options.rtspClient ?? { timeoutMs: 2000, describeTimeoutMs: 2000 },
     backoff: { minMs: 20, maxMs: 200, userFixMs: 200 },
+  });
+  const contexts = new ContextRecordings({
+    db,
+    blobs,
+    log: options.log ?? quietLog,
+    now: options.now,
   });
   const prewake = new Prewake({
     db,
     blobs,
+    contexts,
     rings: options.rings ?? rtsp,
     log: options.log ?? quietLog,
     now: options.now,
@@ -154,6 +166,7 @@ export async function testParts(
     workers,
     sessions,
     rtsp,
+    contexts,
     prewake,
     dataDir,
   };
@@ -169,6 +182,7 @@ export async function testApi(
     declared?: DeclaredWorker[];
     log?: Logger;
     rtspClient?: RtspClientOptions;
+    ringNow?: () => number;
     rings?: { access(deviceId: string): RingAccess | null };
   } = {},
 ) {

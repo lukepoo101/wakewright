@@ -75,3 +75,29 @@ export function checkClipWav(bytes: Uint8Array): WavInfo {
   if (info.durationMs > MAX_CLIP_MS) throw new WavError(`${info.durationMs} ms is too long`);
   return info;
 }
+
+const WAV_RATE = 16_000;
+
+/** 16 kHz mono PCM16 as a WAV file. */
+export function encodeWav(samples: Int16Array): Uint8Array {
+  const out = new Uint8Array(44 + samples.length * 2);
+  const view = new DataView(out.buffer);
+  const tag = (at: number, s: string) => {
+    for (let i = 0; i < 4; i++) out[at + i] = s.charCodeAt(i);
+  };
+  tag(0, "RIFF");
+  view.setUint32(4, 36 + samples.length * 2, true);
+  tag(8, "WAVE");
+  tag(12, "fmt ");
+  view.setUint32(16, 16, true);
+  view.setUint16(20, 1, true);
+  view.setUint16(22, 1, true);
+  view.setUint32(24, WAV_RATE, true);
+  view.setUint32(28, WAV_RATE * 2, true);
+  view.setUint16(32, 2, true);
+  view.setUint16(34, 16, true);
+  tag(36, "data");
+  view.setUint32(40, samples.length * 2, true);
+  for (let i = 0; i < samples.length; i++) view.setInt16(44 + i * 2, samples[i] ?? 0, true);
+  return out;
+}

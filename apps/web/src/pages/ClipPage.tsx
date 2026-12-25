@@ -7,7 +7,16 @@ import { ClippedChip, clippingText, KindChip, ScoreBar } from "../components/Cli
 import { Icon } from "../components/Icon.tsx";
 import { JudgesCard } from "../components/JudgesCard.tsx";
 import { Alert, buttonClass, Card, Loading, PageHeader, useTitle } from "../components/ui.tsx";
-import { audioUrl, type Clip, type ClipSearch, kindLabel, originLabel, useClip } from "../clips.ts";
+import {
+  audioUrl,
+  type Clip,
+  type ClipSearch,
+  contextAudioUrl,
+  contextReason,
+  kindLabel,
+  originLabel,
+  useClip,
+} from "../clips.ts";
 import { NOTE_LABELS } from "../collect.ts";
 import { longDateTime, shortDateTime } from "../format.ts";
 import { usePlayer } from "../player.tsx";
@@ -103,6 +112,13 @@ export function ClipPage({ clipId, search }: { clipId: string; search: ClipSearc
           </a>
         </div>
       </Card>
+
+      {c.context && (
+        <Card className={styles.playerCard}>
+          <h2 className={styles.sectionTitle}>Context recording</h2>
+          <ContextRecording clip={c} context={c.context} />
+        </Card>
+      )}
 
       {c.kind === "pre_wake_miss" && (
         <Card>
@@ -256,6 +272,46 @@ function Derivation({ clip: c }: { clip: Clip }) {
         </>
       )}
     </dl>
+  );
+}
+
+// The seconds around the clip, from the pre-wake ring (ADR 0023), or why
+// there are none. Evidence for people and training only: judges hear the clip.
+function ContextRecording({
+  clip,
+  context: x,
+}: {
+  clip: Clip;
+  context: NonNullable<Clip["context"]>;
+}) {
+  if (x.status === "not_saved" || x.beforeMs === null || x.afterMs === null) {
+    return <p className={styles.hint}>Not saved. {contextReason(x.reason)}</p>;
+  }
+  const s = (ms: number) => `${(ms / 1000).toFixed(2)} s`;
+  return (
+    <>
+      <AudioPlayer
+        url={contextAudioUrl(clip.id)}
+        label="context recording"
+        height={56}
+        name="Context waveform"
+      />
+      <div className={styles.under}>
+        <p className={styles.hint}>
+          {s(x.beforeMs)} before the clip, the clip, and {s(x.afterMs)} after it ·{" "}
+          {originLabel(x.audioOrigin)}
+          {x.matchCorrelation !== null && ` · match ${x.matchCorrelation.toFixed(3)}`}
+        </p>
+        <a className={buttonClass("ghost", "small")} href={contextAudioUrl(clip.id, true)} download>
+          Download context WAV
+        </a>
+      </div>
+      <p className={styles.hint}>
+        It can hold the start of a command and other people's speech. It comes from the camera
+        stream, compressed, so do not mix it with the device's own clips without its label. Judges
+        hear only the clip above.
+      </p>
+    </>
   );
 }
 

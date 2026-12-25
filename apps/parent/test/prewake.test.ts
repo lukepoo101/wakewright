@@ -47,15 +47,22 @@ async function setup(options: { units?: Uint8Array[] } = {}) {
   // T0 + 128 ms + n / 16 on the parent's clock.
   const decoded = decodeAdts(toAdts(units, CONFIG)).pcm;
   const at = (ms: number) => Math.round((ms - T0 - 128) * 16);
-  let access: { ring: RtspRing; config: Uint8Array; preRollSeconds: number } | null = {
+  let access: {
+    ring: RtspRing;
+    config: Uint8Array;
+    preRollSeconds: number;
+    connected: boolean;
+  } | null = {
     ring,
     config: CONFIG,
     preRollSeconds: 30,
+    connected: true,
   };
   const stored: number[] = [];
   const prewake = new Prewake({
     db,
     blobs: parts.blobs,
+    contexts: parts.contexts,
     rings: { access: () => access },
     log: quietLog,
     now: () => now,

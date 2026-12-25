@@ -13,6 +13,7 @@ import m0006 from "./migrations/0006_collection_sessions.sql" with { type: "text
 import m0007 from "./migrations/0007_listening_judges.sql" with { type: "text" };
 import m0008 from "./migrations/0008_rtsp_prewake.sql" with { type: "text" };
 import m0009 from "./migrations/0009_prewake_misses.sql" with { type: "text" };
+import m0010 from "./migrations/0010_context_recordings.sql" with { type: "text" };
 
 export interface Migration {
   version: number;
@@ -37,6 +38,7 @@ export const migrations: readonly Migration[] = [
   { version: 7, name: "0007_listening_judges", sql: m0007 },
   { version: 8, name: "0008_rtsp_prewake", sql: m0008 },
   { version: 9, name: "0009_prewake_misses", sql: m0009, rebuildsTables: true },
+  { version: 10, name: "0010_context_recordings", sql: m0010 },
 ];
 
 export interface MigrateResult {

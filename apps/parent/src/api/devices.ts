@@ -53,6 +53,8 @@ const RtspSettings = z
     passwordSet: z.boolean(),
     preRollSeconds: z.number().int(),
     tlsFingerprintSha256: z.string().nullable(),
+    /** Stores the seconds around each new clip, from the ring (ADR 0023). */
+    contextRecordings: z.boolean(),
   })
   .openapi("RtspSettings");
 
@@ -138,6 +140,13 @@ const RtspInput = z
     preRollSeconds: z.number().int().min(10).max(60).default(RTSP_DEFAULT_PRE_ROLL_SECONDS),
     /** The pinned SHA-256 of the device's certificate; null to require a trusted CA. */
     tlsFingerprintSha256: Fingerprint.nullable().default(null),
+    /**
+     * Store about 2 s before and 1 s after each new clip, from the ring
+     * (ADR 0023): this saves the start of commands and anyone speaking.
+     * Leave out to keep the setting; turning the ring off, or a new
+     * address or port, turns it off.
+     */
+    contextRecordings: z.boolean().optional(),
   })
   .refine((r) => !r.enabled || r.username.length > 0, {
     message: "Enter the RTSP username.",
@@ -557,6 +566,7 @@ function rtspBody(d: DeviceRow): z.infer<typeof RtspSettings> | null {
     passwordSet: d.rtsp_secret_id !== null,
     preRollSeconds: d.rtsp_pre_roll_seconds ?? RTSP_DEFAULT_PRE_ROLL_SECONDS,
     tlsFingerprintSha256: d.rtsp_tls_sha256,
+    contextRecordings: d.rtsp_context === 1,
   };
 }
 

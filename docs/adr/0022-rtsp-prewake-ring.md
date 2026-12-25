@@ -4,6 +4,7 @@
 - Date: 2026-12-10
 - Amends: [0008 Read-only device access](0008-read-only-device-access.md),
   [0016 Judging](0016-judging-queue-and-agreement.md)
+- Amended by: [0023 Context recordings](0023-context-recordings.md)
 
 ## Context
 

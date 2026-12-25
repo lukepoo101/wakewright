@@ -42,9 +42,9 @@ import { checkClipWav, WavError } from "./wav.ts";
 //   each kind. A clip recorded in a session is tagged with it and carries
 //   the boosted settings the session confirmed; no clip gets settings read
 //   on the other side of a session's change.
-// - Once a poll has stored all its clips, the fired ones are handed to the
-//   pre-wake slicer (`onFired`, prewake.ts), so every clip that poll found
-//   is already there to be masked.
+// - Once a poll has stored all its clips, they are handed on together
+//   (`onClips`): the pre-wake slicer and context recordings (prewake.ts)
+//   look at them once every clip that poll found is there to be masked.
 
 const MAX_BACKOFF_MS = 5 * 60_000;
 /** How often to re-read a device's settings and health. */
@@ -67,8 +67,8 @@ export interface CollectorOptions {
   now?: () => number;
   /** Called after a poll stores new clips (judging wakes waiting workers). */
   onStored?: () => void;
-  /** Called after a poll stores new clips with the fired ones, oldest first. */
-  onFired?: (clips: ClipRow[]) => void;
+  /** Called after a poll stores new clips with those clips, oldest first. */
+  onClips?: (clips: ClipRow[]) => void;
 }
 
 export interface PollOutcome {
@@ -86,7 +86,7 @@ export class Collector {
   private readonly intervalMs: number;
   private readonly now: () => number;
   private readonly onStored: () => void;
-  private readonly onFired: (clips: ClipRow[]) => void;
+  private readonly onClips: (clips: ClipRow[]) => void;
   private timer: ReturnType<typeof setTimeout> | undefined;
   private stopped = true;
   private readonly inFlight = new Map<string, Promise<PollOutcome>>();
@@ -102,7 +102,7 @@ export class Collector {
     this.intervalMs = options.intervalMs;
     this.now = options.now ?? Date.now;
     this.onStored = options.onStored ?? (() => {});
-    this.onFired = options.onFired ?? (() => {});
+    this.onClips = options.onClips ?? (() => {});
   }
 
   start(): void {
@@ -177,7 +177,7 @@ export class Collector {
     const iso = () => new Date(this.now()).toISOString();
     let stored = 0;
     let discarded = 0;
-    const fired: ClipRow[] = [];
+    const added: ClipRow[] = [];
     try {
       const connection = await this.connection(device);
       let reported = parseReported(device.reported_json);
@@ -233,8 +233,8 @@ export class Collector {
           );
           if (id !== null) {
             stored++;
-            const row = entry.reason === "fired" ? getClipRow(this.db, id) : null;
-            if (row) fired.push(row);
+            const row = getClipRow(this.db, id);
+            if (row) added.push(row);
           }
         } catch (error) {
           // A problem with this one clip must not hold up the others; a
@@ -262,9 +262,9 @@ export class Collector {
         log.info("stored clips", { stored });
         this.onStored();
       }
-      if (fired.length > 0) {
-        fired.sort((a, b) => a.captured_at.localeCompare(b.captured_at));
-        this.onFired(fired);
+      if (added.length > 0) {
+        added.sort((a, b) => a.captured_at.localeCompare(b.captured_at));
+        this.onClips(added);
       }
       if (discarded > 0) log.debug("skipped clips captured while paused", { discarded });
       return { stored, discarded };

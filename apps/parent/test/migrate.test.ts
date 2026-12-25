@@ -362,7 +362,7 @@ describe("0009: pre-wake misses rebuild clips", () => {
     const db = v8Database();
     const before = db.query("SELECT * FROM clips ORDER BY id").all();
     const results = db.query("SELECT * FROM judge_results ORDER BY clip_id").all();
-    migrate(db);
+    migrate(db, { list: migrations.slice(0, 9) });
     expect(schemaVersion(db)).toBe(9);
     const after = db.query("SELECT * FROM clips ORDER BY id").all() as Record<string, unknown>[];
     expect(after).toEqual(
@@ -442,4 +442,131 @@ describe("0009: pre-wake misses rebuild clips", () => {
     expect(db.query("SELECT count(*) AS n FROM clips").get()).toEqual({ n: 2 });
     expect(db.query("PRAGMA foreign_keys").get()).toEqual({ foreign_keys: 1 });
   });
+});
+
+describe("0010: context recordings", () => {
+  // A 0.6.0 database (schema 9) with a judged clip and the ring on.
+  function v9Database() {
+    const db = openDatabase(":memory:");
+    migrate(db, { list: migrations.slice(0, 9) });
+    db.run(
+      `INSERT INTO devices (id, name, source, config_json, rtsp_enabled, rtsp_port, rtsp_username,
+         created_at, updated_at)
+       VALUES ('d1', 'Test', 'kiosk_satellite', '{}', 1, 8554, 'u', 't', 't')`,
+    );
+    db.run(
+      `INSERT INTO blobs (sha256, size, media_type, privacy_class, created_at)
+       VALUES ('aa', 1, 'audio/wav', 'audio', 't')`,
+    );
+    for (const id of ["c1", "c2"]) {
+      db.run(
+        `INSERT INTO clips (id, device_id, source_ref, audio_sha256, captured_at, ingested_at,
+           capture_reason, wake_word, engine, clipped_samples, duration_ms, source_meta_json)
+         VALUES (?1, 'd1', ?1, 'aa', '2026-12-10T10:00:00.000Z', 't', 'fired', 'alexa',
+           'vsWakeWord', 0, 3000, '{}')`,
+        [id],
+      );
+    }
+    db.run(
+      `INSERT INTO judge_results (clip_id, instance_id, type, version, fingerprint, verdict,
+         duration_ms, worker, judged_at)
+       VALUES ('c1', 'stt', 'stt', 'v1', 'f', 'yes', 5, 'worker', 't')`,
+    );
+    return db;
+  }
+  const dump = (db: ReturnType<typeof openDatabase>) => ({
+    schema: db.query("SELECT type, name, tbl_name FROM sqlite_master ORDER BY type, name").all(),
+    devices: db.query("SELECT * FROM devices").all(),
+    clips: db.query("SELECT * FROM clips ORDER BY id").all(),
+    results: db.query("SELECT * FROM judge_results").all(),
+    blobs: db.query("SELECT * FROM blobs").all(),
+  });
+  const saved = `INSERT INTO clip_contexts (clip_id, audio_sha256, clip_start_sample,
+      clip_end_sample, total_samples, match_correlation, match_peak_ratio, created_at)
+    VALUES ('c1', 'cc', 32000, 80000, 96000, 0.99, 3, 't')`;
+  const contextBlob = `INSERT INTO blobs (sha256, size, media_type, privacy_class, created_at)
+    VALUES ('cc', 1, 'audio/wav', 'audio_context', 't')`;
+
+  test("adds the setting, off, and changes nothing else", () => {
+    const db = v9Database();
+    const before = dump(db);
+    expect(migrate(db)).toMatchObject({ from: 9, to: 10 });
+    const after = dump(db);
+    expect(after.clips).toEqual(before.clips);
+    expect(after.results).toEqual(before.results);
+    expect(after.blobs).toEqual(before.blobs);
+    expect(after.devices).toEqual([{ ...(before.devices[0] as object), rtsp_context: 0 }]);
+    expect(db.query("PRAGMA foreign_key_check").all()).toEqual([]);
+  });
+
+  test("a row is a whole recording or a reason, and goes with its clip", () => {
+    const db = v9Database();
+    migrate(db);
+    db.run(contextBlob);
+    for (const values of [
+      "('c1', NULL, NULL, NULL, NULL, NULL, NULL, NULL, 't')", // neither
+      "('c1', 'gap', 'cc', 0, 1, 1, 1, 1, 't')", // both
+      "('c1', NULL, 'cc', 5, 5, 9, 1, 1, 't')", // an empty clip
+      "('c1', NULL, 'cc', 0, 9, 8, 1, 1, 't')", // ends before the clip does
+      "('c1', 'because', NULL, NULL, NULL, NULL, NULL, NULL, 't')",
+    ]) {
+      expect(() =>
+        db.run(
+          `INSERT INTO clip_contexts (clip_id, reason, audio_sha256, clip_start_sample,
+             clip_end_sample, total_samples, match_correlation, match_peak_ratio, created_at)
+           VALUES ${values}`,
+        ),
+      ).toThrow(/CHECK/);
+    }
+    db.run(saved);
+    db.run("DELETE FROM judge_results");
+    db.run("DELETE FROM clips WHERE id = 'c1'");
+    expect(db.query("SELECT * FROM clip_contexts").all()).toEqual([]);
+  });
+
+  test("0.6.0 refuses the new schema; the SQL in ADR 0023 takes it back whole", async () => {
+    const db = v9Database();
+    const before = dump(db);
+    const old = migrations.slice(0, 9);
+    migrate(db);
+    db.run(contextBlob);
+    db.run(saved);
+    expect(() => migrate(db, { list: old })).toThrow(/newer than this build knows/);
+
+    const [files, rollback] = await adrSql();
+    expect(db.query(files).all()).toEqual([{ sha256: "cc" }]);
+    db.run(rollback);
+    expect(dump(db)).toEqual(before);
+    expect(db.query("PRAGMA foreign_key_check").all()).toEqual([]);
+    expect(migrate(db, { list: old })).toEqual({ from: 9, to: 9 });
+    // And forward again later.
+    expect(migrate(db)).toMatchObject({ from: 9, to: 10 });
+  });
+
+  test("the way back keeps a recording's file that is also a clip's own audio", async () => {
+    const db = v9Database();
+    migrate(db);
+    db.run(contextBlob);
+    db.run(saved);
+    db.run("UPDATE clips SET audio_sha256 = 'cc' WHERE id = 'c1'");
+    const clips = db.query("SELECT * FROM clips ORDER BY id").all();
+    const [files, rollback] = await adrSql();
+    expect(db.query(files).all()).toEqual([]);
+    db.run(rollback);
+    expect(db.query("SELECT * FROM clips ORDER BY id").all()).toEqual(clips);
+    expect(db.query("SELECT privacy_class FROM blobs WHERE sha256 = 'cc'").all()).toEqual([
+      { privacy_class: "audio" },
+    ]);
+    expect(db.query("PRAGMA foreign_key_check").all()).toEqual([]);
+  });
+
+  /** The ADR's two SQL blocks: which files to delete, then the way back. */
+  async function adrSql(): Promise<[string, string]> {
+    const adr = await Bun.file(
+      join(import.meta.dir, "../../../docs/adr/0023-context-recordings.md"),
+    ).text();
+    const blocks = [...adr.matchAll(/```sql\n([\s\S]*?)```/g)].map((m) => m[1] as string);
+    expect(blocks).toHaveLength(2);
+    return blocks as [string, string];
+  }
 });

@@ -35,6 +35,8 @@ export interface RtspSettingsInput {
   password?: string;
   preRollSeconds: number;
   tlsFingerprintSha256: string | null;
+  /** Leave out to keep the stored choice; a new address or port turns it off. */
+  contextRecordings?: boolean;
 }
 
 type SecretKind = "device_password" | "rtsp_password";
@@ -136,6 +138,7 @@ export class Devices {
           username: rtsp.username,
           preRollSeconds: rtsp.preRollSeconds,
           tlsSha256: rtsp.tlsFingerprintSha256,
+          context: rtsp.contextRecordings ?? null,
           secretId,
         },
         at,

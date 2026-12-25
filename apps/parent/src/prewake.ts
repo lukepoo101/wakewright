@@ -1,6 +1,7 @@
 import type { Database } from "bun:sqlite";
 import type { BlobStore } from "./blobs.ts";
 import { longestFullScaleRun } from "./clipping.ts";
+import type { ContextRecordings } from "./contexts.ts";
 import { type ClipRow, getClipRow, insertClip } from "./db/clips.ts";
 import { insidePause, openPause } from "./db/collection.ts";
 import { getDevice } from "./db/devices.ts";
@@ -13,9 +14,9 @@ import {
 } from "./kiosk/aac-decode.ts";
 import { alignClip } from "./kiosk/align.ts";
 import type { RingAccess } from "./kiosk/rtsp-manager.ts";
-import { type RingSnapshot, toAdts } from "./kiosk/rtsp-ring.ts";
+import { type RingSnapshot, type RtspRing, toAdts } from "./kiosk/rtsp-ring.ts";
 import type { Logger } from "./log.ts";
-import { readWav } from "./wav.ts";
+import { encodeWav, readWav } from "./wav.ts";
 
 // The pre-wake slicer, parent side (ADR 0022): when a fired clip is stored
 // on a device with the ring on, find the wake words the device missed in
@@ -41,11 +42,20 @@ import { readWav } from "./wav.ts";
 //    then treats it like any other clip.
 //
 // The audio exists only here, in RAM: never in the database, the blob
-// store (until a slice becomes a clip) or a log. A job's samples are zeroed
+// store (until a slice becomes a clip, or a context recording is turned on)
+// or a log. A job's samples are zeroed
 // and dropped when its slices are stored, when it is 15 minutes old, when
 // collection is paused, when the device's ring stops (turned off, removed,
 // settings changed) and when Wakewright stops. At most MAX_PENDING jobs are
 // held; a new one pushes out the oldest.
+//
+// Context recordings (ADR 0023) use the same match: on a device that has
+// them turned on, near misses are looked for in the ring too, and once a
+// clip is found the seconds around it go to contexts.ts. Near misses are
+// never searched for missed wake words. The clips of one poll are handled
+// together, so a burst decodes each stretch of the ring once. On a device
+// without them each fired clip is looked at on its own, and only the
+// audio its search needs is decoded.
 
 const RATE = 16_000;
 const PER_MS = RATE / 1000;
@@ -64,6 +74,13 @@ export const MAX_SLICE_MS = 3100;
 /** How long after the fire to wait for the ring to hold all of it. */
 const SETTLE_MS = 2500;
 const MAX_SETTLE_WAIT_MS = 10_000;
+/**
+ * With context recordings on, how long to wait after a poll stored a clip:
+ * enough for the second after it to arrive, whatever the device's clock says.
+ */
+const CONTEXT_SETTLE_MS = 2000;
+/** A near miss this much older than the ring is not looked for at all. */
+const TOO_OLD_MARGIN_MS = 60_000;
 /** Extra audio either side of what the search needs, for clock error. */
 const SLACK_MS = 6000;
 const SWEEP_MS = 30_000;
@@ -110,12 +127,28 @@ export type PrewakeStatus =
   | "no_audio"
   | "decode_failed"
   | "alignment_failed"
-  | "nothing_to_search";
+  | "nothing_to_search"
+  /** A near miss: looked for only for its context recording. */
+  | "context_only"
+  /** A near miss on a device without context recordings. */
+  | "not_wanted";
 
 interface Alignment {
   correlation: number;
   peakRatio: number;
   fullSearch: boolean;
+}
+
+/** One unbroken stretch of a ring, decoded; the clips of one poll may share it. */
+interface DecodedRun {
+  /** The ring and the run in it: a replaced ring numbers its runs afresh. */
+  ring: RtspRing;
+  runId: number;
+  startWallMs: number;
+  endWallMs: number;
+  deviceStartWallMs: number | null;
+  /** Its first sample is DECODER_WARMUP_SAMPLES after the stretch's start. */
+  pcm: Int16Array;
 }
 
 interface Pending {
@@ -135,6 +168,7 @@ interface Pending {
 export interface PrewakeOptions {
   db: Database;
   blobs: BlobStore;
+  contexts: ContextRecordings;
   /** The device's ring, from the RTSP manager. */
   rings: { access(deviceId: string): RingAccess | null };
   log: Logger;
@@ -152,6 +186,7 @@ export interface PrewakeOptions {
 export class Prewake {
   private readonly db: Database;
   private readonly blobs: BlobStore;
+  private readonly contexts: ContextRecordings;
   private readonly rings: PrewakeOptions["rings"];
   private readonly log: Logger;
   private readonly now: () => number;
@@ -162,11 +197,14 @@ export class Prewake {
   private readonly pending = new Map<string, Pending>();
   private readonly timers = new Set<ReturnType<typeof setTimeout>>();
   private readonly sweeper: ReturnType<typeof setInterval>;
+  /** Batches run one after another: they decode everything the ring holds. */
+  private queue: Promise<unknown> = Promise.resolve();
   private stopped = false;
 
   constructor(options: PrewakeOptions) {
     this.db = options.db;
     this.blobs = options.blobs;
+    this.contexts = options.contexts;
     this.rings = options.rings;
     this.log = options.log.child({ component: "prewake" });
     this.now = options.now ?? Date.now;
@@ -184,70 +222,144 @@ export class Prewake {
   }
 
   /**
-   * Fired clips one poll stored, oldest first: each is looked at once the
-   * ring holds all of it. Devices without the ring are skipped at once.
+   * The clips one poll stored, oldest first. A device's clips are looked at
+   * together once the ring holds all of them when it stores context
+   * recordings; otherwise each fired clip once the ring holds it. Clips
+   * nobody wants are skipped at once.
    */
-  handleFired(clips: readonly ClipRow[]): void {
+  handleClips(clips: readonly ClipRow[]): void {
+    if (this.stopped) return;
+    const batches = new Map<string, ClipRow[]>();
     for (const clip of clips) {
-      if (this.stopped || !this.rings.access(clip.device_id)) continue;
-      const wait = this.settle
-        ? Math.min(
-            MAX_SETTLE_WAIT_MS,
-            Math.max(0, Date.parse(clip.captured_at) + SETTLE_MS - this.now()),
-          )
-        : 0;
-      const timer = setTimeout(() => {
-        this.timers.delete(timer);
-        this.process(clip).catch((error: unknown) =>
-          this.log.error("pre-wake slicing failed", {
-            clip: clip.id,
-            error: (error as Error).message,
-          }),
-        );
-      }, wait);
-      this.timers.add(timer);
+      if (!this.contexts.wanted(clip)) {
+        if (clip.capture_reason !== "fired" || !this.rings.access(clip.device_id)) continue;
+      }
+      if (!this.contexts.enabled(clip.device_id)) {
+        this.later([clip], 0, () => this.processBatch([clip]));
+        continue;
+      }
+      const batch = batches.get(clip.device_id);
+      if (batch) batch.push(clip);
+      else batches.set(clip.device_id, [clip]);
+    }
+    for (const batch of batches.values()) {
+      this.later(batch, CONTEXT_SETTLE_MS, () => {
+        this.queue = this.queue.then(() => this.processBatch(batch));
+      });
     }
   }
 
-  /** Snapshots, decodes and aligns the ring for one fired clip, and queues a job. */
-  async process(fired: ClipRow): Promise<PrewakeStatus> {
-    const log = this.log.child({ device_id: fired.device_id, clip: fired.id });
-    if (this.stopped || openPause(this.db)) return "paused";
-    const access = this.rings.access(fired.device_id);
-    const device = getDevice(this.db, fired.device_id);
-    if (!access?.config || !device || device.rtsp_enabled !== 1) return "no_ring";
+  // Runs `look` once the ring should hold all of the clips, `least` ms from now or more.
+  private later(clips: readonly ClipRow[], least: number, look: () => unknown): void {
+    const newest = Math.max(...clips.map((c) => Date.parse(c.captured_at)));
+    const wait = this.settle
+      ? Math.min(MAX_SETTLE_WAIT_MS, Math.max(least, newest + SETTLE_MS - this.now()))
+      : 0;
+    const timer = setTimeout(() => {
+      this.timers.delete(timer);
+      look();
+    }, wait);
+    this.timers.add(timer);
+  }
 
-    const firedAt = Date.parse(fired.captured_at);
-    const clipPcm = await this.clipPcm(fired);
-    if (!clipPcm) return "no_audio";
-    const clipMs = Math.round(clipPcm.length / PER_MS);
-    const snapshot = pickRun(access, firedAt - clipMs / 2, clipMs);
-    if (!snapshot) {
-      log.info("pre-wake alignment_failed: the ring holds no audio of the fired clip");
-      return "alignment_failed";
-    }
-
-    let run: Int16Array;
+  /** Looks at one clip on its own. */
+  async process(clip: ClipRow): Promise<PrewakeStatus> {
+    const runs: DecodedRun[] = [];
     try {
-      checkAudioConfig(access.config);
-      const adts = toAdts(snapshot.units, access.config);
-      try {
-        run = decodeAdts(adts).pcm;
-      } finally {
-        adts.fill(0);
+      return await this.look(clip, runs);
+    } finally {
+      for (const run of runs) run.pcm.fill(0);
+    }
+  }
+
+  private async processBatch(clips: readonly ClipRow[]): Promise<void> {
+    const runs: DecodedRun[] = [];
+    try {
+      for (const clip of clips) {
+        try {
+          await this.look(clip, runs);
+        } catch (error) {
+          this.log.error("pre-wake slicing failed", {
+            clip: clip.id,
+            error: (error as Error).message,
+          });
+          this.contexts.skip(clip, "error");
+        }
       }
     } catch (error) {
+      this.log.error("pre-wake batch failed", { error: (error as Error).message });
+    } finally {
+      for (const run of runs) run.pcm.fill(0);
+    }
+  }
+
+  // Finds one clip in the ring, stores its context recording if its device
+  // has them on, and queues a slice job if it fired. `runs` holds what this
+  // batch has decoded so far.
+  private async look(clip: ClipRow, runs: DecodedRun[]): Promise<PrewakeStatus> {
+    const log = this.log.child({ device_id: clip.device_id, clip: clip.id });
+    const fired = clip.capture_reason === "fired";
+    const recording = this.contexts.wanted(clip);
+    if (!fired && !recording) return "not_wanted";
+    if (this.stopped) return "paused";
+    if (openPause(this.db)) {
+      this.contexts.skip(clip, "paused");
+      return "paused";
+    }
+    const access = this.rings.access(clip.device_id);
+    const device = getDevice(this.db, clip.device_id);
+    if (!access?.config || !device || device.rtsp_enabled !== 1) {
+      this.contexts.skip(clip, "stream_down");
+      return "no_ring";
+    }
+
+    const firedAt = Date.parse(clip.captured_at);
+    const clipPcm = await this.clipPcm(clip);
+    if (!clipPcm) {
+      this.contexts.skip(clip, "clip_unreadable");
+      return "no_audio";
+    }
+    const clipMs = Math.round(clipPcm.length / PER_MS);
+    const around = firedAt - clipMs / 2;
+    // Why the ring lacks a clip.
+    const missing = () => (access.connected ? "gap" : "stream_down");
+    if (!fired && access.ring.runAt(around) === null) {
+      const age = this.now() - firedAt;
+      if (age > access.ring.seconds * 1000 + TOO_OLD_MARGIN_MS) {
+        clipPcm.fill(0);
+        this.contexts.skip(clip, "too_old");
+        return "alignment_failed";
+      }
+    }
+
+    let whole: DecodedRun | null;
+    try {
+      whole = recording
+        ? sharedRun(access, access.config, around, runs)
+        : searchRun(access, access.config, around, clipMs, runs);
+    } catch (error) {
+      clipPcm.fill(0);
       if (!(error instanceof AacDecodeError)) throw error;
       log.warn("pre-wake audio could not be decoded", { code: error.code });
+      this.contexts.skip(clip, "decode_failed");
       return "decode_failed";
-    } finally {
-      for (const unit of snapshot.units) unit.fill(0);
     }
+    if (!whole) {
+      clipPcm.fill(0);
+      log.info("pre-wake alignment_failed: the ring holds no audio of the clip");
+      this.contexts.skip(clip, missing());
+      return "alignment_failed";
+    }
+    // The part of the stretch this clip needs: the pre-roll before it, with
+    // room either side for the search. Not a copy.
+    const view = viewFor(whole, access, around, clipMs);
+    const run = whole.pcm.subarray(view.from, view.to);
 
     try {
       // Decoded sample 0 is the run's sample DECODER_WARMUP_SAMPLES.
       const startMs =
-        (snapshot.deviceStartWallMs ?? snapshot.startWallMs) + DECODER_WARMUP_SAMPLES / PER_MS;
+        (whole.deviceStartWallMs ?? whole.startWallMs) +
+        (DECODER_WARMUP_SAMPLES + view.from) / PER_MS;
       const predicted = (firedAt - clipMs - startMs) * PER_MS;
       const aligned = alignClip(clipPcm, run, { predictedOffset: predicted });
       clipPcm.fill(0);
@@ -258,8 +370,17 @@ export class Prewake {
       };
       if (!aligned.ok) {
         log.info("pre-wake alignment_failed", { reason: aligned.reason, ...alignment });
+        const complete = whole.startWallMs <= firedAt - clipMs && whole.endWallMs >= firedAt;
+        this.contexts.skip(clip, complete ? "match_failed" : missing(), alignment);
         return "alignment_failed";
       }
+      const clipStart = view.from + aligned.offset;
+      const stretch = {
+        startMs: whole.startWallMs + DECODER_WARMUP_SAMPLES / PER_MS,
+        pcm: whole.pcm,
+      };
+      await this.contexts.save(clip, stretch, clipStart, clipStart + clipPcm.length, alignment);
+      if (!fired) return "context_only";
       // The WAV starts where whole milliseconds before the trigger begin, so
       // every time the worker and the parent exchange is an exact sample.
       const trigger = aligned.offset + clipPcm.length;
@@ -267,14 +388,14 @@ export class Prewake {
       const triggerMs = (trigger - first) / PER_MS;
       const durationMs = triggerMs - TRIGGER_GUARD_MS;
       if (durationMs < MIN_SLICE_MS) return "nothing_to_search";
-      const masks = this.masks(fired, triggerMs, durationMs);
+      const masks = this.masks(clip, triggerMs, durationMs);
       const open = durationMs - masks.reduce((n, m) => n + m.endMs - m.startMs, 0);
       if (open < MIN_SLICE_MS) return "nothing_to_search";
 
       const job: Pending = {
         id: Bun.randomUUIDv7(),
-        deviceId: fired.device_id,
-        fired,
+        deviceId: clip.device_id,
+        fired: clip,
         pcm: run.slice(first, first + durationMs * PER_MS),
         triggerMs,
         masks,
@@ -283,7 +404,7 @@ export class Prewake {
         lease: null,
         submitting: false,
       };
-      if (this.stopped || openPause(this.db) || !this.rings.access(fired.device_id)) {
+      if (this.stopped || openPause(this.db) || !this.rings.access(clip.device_id)) {
         job.pcm.fill(0);
         return "paused";
       }
@@ -302,7 +423,6 @@ export class Prewake {
       this.onQueued();
       return "queued";
     } finally {
-      run.fill(0);
       clipPcm.fill(0);
     }
   }
@@ -541,15 +661,102 @@ export class Prewake {
   }
 }
 
-// The contiguous run that holds the fired clip (centred at `aroundMs` on
-// the parent's clock, which may be off), or the newest run when no run
-// holds that moment, with room either side for the search.
-function pickRun(access: RingAccess, aroundMs: number, clipMs: number): RingSnapshot | null {
+function holds(run: DecodedRun, atMs: number): boolean {
+  return run.startWallMs <= atMs && atMs < run.endWallMs;
+}
+
+// The run a clip is looked for in: the one that holds the moment `aroundMs`
+// (on the parent's clock, which may be off), or the newest when none does.
+
+// All of it, decoded once for the clips of a batch. Null when the ring is
+// empty. Runs are told apart by the ring's own ids, never by their times: a
+// short reconnect leaves two that are closer than the clocks can be trusted.
+function sharedRun(
+  access: RingAccess,
+  config: Uint8Array,
+  aroundMs: number,
+  runs: DecodedRun[],
+): DecodedRun | null {
+  const { ring } = access;
+  const at = ring.runAt(aroundMs);
+  const id = at ?? ring.newestRun();
+  const known = runs.find((r) => r.ring === ring && r.runId === id);
+  if (known) return known;
+  const all = (ring.seconds + 1) * 1000;
+  const moment = at === null ? ring.newestWallMs() : aroundMs;
+  return decodeRun(
+    ring,
+    moment === null ? null : ring.snapshotContiguous(moment, all, all),
+    config,
+    runs,
+  );
+}
+
+// Only the part of it the search for missed wake words needs.
+function searchRun(
+  access: RingAccess,
+  config: Uint8Array,
+  aroundMs: number,
+  clipMs: number,
+  runs: DecodedRun[],
+): DecodedRun | null {
+  const { ring } = access;
   const before = access.preRollSeconds * 1000 + clipMs + SLACK_MS;
-  const near = access.ring.snapshotContiguous(aroundMs, before, clipMs + SLACK_MS);
-  if (near) return near;
-  const newest = access.ring.newestWallMs();
-  return newest === null ? null : access.ring.snapshotContiguous(newest, before + SLACK_MS, 0);
+  let snapshot = ring.snapshotContiguous(aroundMs, before, clipMs + SLACK_MS);
+  if (!snapshot) {
+    const newest = ring.newestWallMs();
+    if (newest !== null) snapshot = ring.snapshotContiguous(newest, before + SLACK_MS, 0);
+  }
+  return decodeRun(ring, snapshot, config, runs);
+}
+
+// Decodes a snapshot into `runs`, whose owner zeroes it.
+function decodeRun(
+  ring: RtspRing,
+  snapshot: RingSnapshot | null,
+  config: Uint8Array,
+  runs: DecodedRun[],
+): DecodedRun | null {
+  if (!snapshot) return null;
+  try {
+    checkAudioConfig(config);
+    const adts = toAdts(snapshot.units, config);
+    try {
+      const run = {
+        ring,
+        runId: snapshot.runId,
+        startWallMs: snapshot.startWallMs,
+        endWallMs: snapshot.endWallMs,
+        deviceStartWallMs: snapshot.deviceStartWallMs,
+        pcm: decodeAdts(adts).pcm,
+      };
+      runs.push(run);
+      return run;
+    } finally {
+      adts.fill(0);
+    }
+  } finally {
+    for (const unit of snapshot.units) unit.fill(0);
+  }
+}
+
+// The samples of a run to look in for a clip centred at `aroundMs`: the
+// pre-roll, the clip and SLACK_MS either side, or the newest that long when
+// the run does not hold that moment.
+function viewFor(run: DecodedRun, access: RingAccess, aroundMs: number, clipMs: number) {
+  const before = access.preRollSeconds * 1000 + clipMs + SLACK_MS;
+  const held = holds(run, aroundMs);
+  const fromMs = held ? aroundMs - before : run.endWallMs - before - SLACK_MS;
+  const toMs = held ? aroundMs + clipMs + SLACK_MS : Number.POSITIVE_INFINITY;
+  const sample = (ms: number) =>
+    Math.max(
+      0,
+      Math.min(
+        run.pcm.length,
+        Math.round((ms - run.startWallMs) * PER_MS) - DECODER_WARMUP_SAMPLES,
+      ),
+    );
+  return { from: sample(fromMs), to: sample(toMs) };
 }
 
 function round(x: number, digits: number): number {
@@ -577,28 +784,4 @@ function levels(samples: Int16Array): {
     rmsDb: samples.length > 0 ? db(Math.sqrt(sum / samples.length) / 32768) : null,
     fullScale,
   };
-}
-
-/** 16 kHz mono PCM16 as a WAV file. */
-export function encodeWav(samples: Int16Array): Uint8Array {
-  const out = new Uint8Array(44 + samples.length * 2);
-  const view = new DataView(out.buffer);
-  const tag = (at: number, s: string) => {
-    for (let i = 0; i < 4; i++) out[at + i] = s.charCodeAt(i);
-  };
-  tag(0, "RIFF");
-  view.setUint32(4, 36 + samples.length * 2, true);
-  tag(8, "WAVE");
-  tag(12, "fmt ");
-  view.setUint32(16, 16, true);
-  view.setUint16(20, 1, true);
-  view.setUint16(22, 1, true);
-  view.setUint32(24, RATE, true);
-  view.setUint32(28, RATE * 2, true);
-  view.setUint16(32, 2, true);
-  view.setUint16(34, 16, true);
-  tag(36, "data");
-  view.setUint32(40, samples.length * 2, true);
-  for (let i = 0; i < samples.length; i++) view.setInt16(44 + i * 2, samples[i] ?? 0, true);
-  return out;
 }

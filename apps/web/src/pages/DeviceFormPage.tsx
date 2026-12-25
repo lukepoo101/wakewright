@@ -74,6 +74,7 @@ function DeviceForm({ device }: { device?: Device }) {
   const [rtspUser, setRtspUser] = useState(stored?.username ?? "");
   const [rtspPassword, setRtspPassword] = useState("");
   const [preRoll, setPreRoll] = useState(String(stored?.preRollSeconds ?? 30));
+  const [context, setContext] = useState(stored?.contextRecordings ?? false);
   const [pin, setPin] = useState(stored?.tlsFingerprintSha256 ?? "");
   const [rtspResult, setRtspResult] = useState<RtspTestResult | null>(null);
   // A stored password goes only to the address it was saved for.
@@ -126,6 +127,7 @@ function DeviceForm({ device }: { device?: Device }) {
           ...(rtspPassword ? { password: rtspPassword } : {}),
           preRollSeconds: Number(preRoll),
           tlsFingerprintSha256: pin.trim() || null,
+          contextRecordings: rtspOn && context,
         }
       : null;
 
@@ -213,6 +215,7 @@ function DeviceForm({ device }: { device?: Device }) {
             value={address}
             onChange={(e) => {
               setAddress(e.target.value);
+              setContext(false); // chosen for the stream at the old address
               setResult(null); // the last test no longer applies
             }}
             hint={
@@ -254,6 +257,8 @@ function DeviceForm({ device }: { device?: Device }) {
                 checked={rtspOn}
                 onChange={(e) => {
                   setRtspOn(e.target.checked);
+                  // Turning the buffer off turns this off; it is asked for again.
+                  if (!e.target.checked) setContext(false);
                   rtspChanged();
                 }}
               />
@@ -263,8 +268,9 @@ function DeviceForm({ device }: { device?: Device }) {
             <Alert tone="info" title="What this does">
               <p>
                 Wakewright connects to the tablet's camera stream over an encrypted RTSPS connection
-                and asks for its audio only. The audio is held in memory, never saved, and dropped
-                when you pause collection, turn this off or Wakewright stops.
+                and asks for its audio only. The audio is held in memory and dropped when you pause
+                collection, turn this off or Wakewright stops. Only short slices around wake words
+                the tablet missed are saved, unless you also turn on context recordings below.
               </p>
               <p>
                 While connected, Kiosk Satellite keeps the tablet's camera running, because its
@@ -279,6 +285,7 @@ function DeviceForm({ device }: { device?: Device }) {
                   value={rtspPort}
                   onChange={(e) => {
                     setRtspPort(e.target.value);
+                    setContext(false); // chosen for the stream at the old port
                     rtspChanged();
                   }}
                   hint="The camera stream's port in Kiosk Satellite (8554 unless you changed it). The host is always the device's address above."
@@ -340,6 +347,23 @@ function DeviceForm({ device }: { device?: Device }) {
                   autoComplete="off"
                   spellCheck={false}
                 />
+                <label className={styles.choice}>
+                  <input
+                    type="checkbox"
+                    checked={context}
+                    onChange={(e) => setContext(e.target.checked)}
+                  />
+                  Save a context recording with each new clip: 2 seconds before it and up to 1
+                  second after it
+                </label>
+                <Alert tone="warning" title="This saves what people say">
+                  <p>
+                    The second after a wake word is the start of a command, and near misses happen
+                    when nobody is talking to the tablet, so this stores the start of commands and
+                    other people's speech. Recordings are kept with the clip until it is deleted.
+                    Tell the people in the room.
+                  </p>
+                </Alert>
                 <div className={styles.results} aria-live="polite">
                   {rtspTest.isError && <Alert tone="error">{errorMessage(rtspTest.error)}</Alert>}
                   {rtspResult && (

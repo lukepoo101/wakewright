@@ -1,11 +1,12 @@
 import type { Database } from "bun:sqlite";
 import { createRoute, z } from "@hono/zod-openapi";
-import type { MiddlewareHandler } from "hono";
+import type { Context, MiddlewareHandler } from "hono";
 import type { BlobStore } from "../blobs.ts";
 import { isClipped, nearFullScale, touchedFullScale } from "../clipping-rule.ts";
 import {
   type ClipFilter,
   type ClipListRow,
+  type ClipRow,
   clipEngines,
   clipNeighbours,
   clipSummary,
@@ -13,6 +14,7 @@ import {
   listClips,
   possibleRetries,
 } from "../db/clips.ts";
+import { CONTEXT_REASONS, type ContextRow, contextsOf, getContext } from "../db/contexts.ts";
 import { getInstance, JUDGE_KINDS } from "../db/judges.ts";
 import type { Judges } from "../judges.ts";
 import type { Judging } from "../judging.ts";
@@ -21,8 +23,8 @@ import { implicitRetryMiss, type RetryClip } from "../retry.ts";
 import { type ApiEnv, errorContent, newApi } from "./common.ts";
 
 // Collected clips: list with filters and paging, one clip with its
-// neighbours, its audio (with Range support, for seeking) and a summary
-// for the home screen. /api/v1/clips.
+// neighbours, its audio and its context recording's (with Range support, for
+// seeking) and a summary for the home screen. /api/v1/clips.
 
 const Kind = z.enum(["fired", "near_miss", "pre_wake_miss"]);
 const Outcome = z.enum(["yes", "no", "uncertain", "not_enough", "waiting"]);
@@ -105,6 +107,29 @@ const PendingJudge = z
     ]),
   })
   .openapi("PendingJudge");
+
+const ContextRecording = z
+  .object({
+    /** saved: there is a recording; not_saved: `reason` says why there is none. */
+    status: z.enum(["saved", "not_saved"]),
+    reason: z.enum(CONTEXT_REASONS).nullable(),
+    /** Always the camera stream's 32 kbit/s AAC, decoded; never the device's own PCM. */
+    audioOrigin: z.enum(["device_pcm", "rtsp_aac_32k"]),
+    /** Where to fetch it, and its file's SHA-256. */
+    audioUrl: z.string().nullable(),
+    audioSha256: z.string().nullable(),
+    durationMs: z.number().nullable(),
+    /** Audio before the clip, and the audio that really follows it (up to 1000). */
+    beforeMs: z.number().nullable(),
+    afterMs: z.number().nullable(),
+    /** The clip's place in the recording, in 16 kHz samples; the end is exclusive. */
+    clipStartSample: z.number().int().nullable(),
+    clipEndSample: z.number().int().nullable(),
+    /** How well the clip matched the stream (0 to 1), and by how much over the next best place. */
+    matchCorrelation: z.number().nullable(),
+    matchPeakRatio: z.number().nullable(),
+  })
+  .openapi("ContextRecording");
 
 const Clip = z
   .object({
@@ -196,6 +221,14 @@ const Clip = z
      * and wake word, by a fired clip the judges say yes to.
      */
     implicitRetryMiss: z.boolean(),
+    /**
+     * The context recording: the clip with about 2 s before and up to 1 s
+     * after it, cut from the camera stream (ADR 0023). It can hold the start
+     * of a command. Null when none was tried for: context recordings were
+     * off, the clip is a pre-wake miss, or Wakewright stopped just after
+     * storing the clip. Judges never hear it.
+     */
+    context: ContextRecording.nullable(),
   })
   .openapi("Clip");
 
@@ -326,6 +359,26 @@ const routes = {
       416: { description: "Range not satisfiable" },
     },
   }),
+  contextAudio: createRoute({
+    method: "get",
+    path: "/clips/{id}/context/audio",
+    tags: ["clips"],
+    summary: "The clip's context recording as a WAV; honours Range and If-None-Match",
+    request: { params: IdParam, query: z.object({ download: z.literal("1").optional() }) },
+    responses: {
+      200: {
+        description: "The whole file",
+        content: { "audio/wav": { schema: z.string().openapi({ format: "binary" }) } },
+      },
+      206: {
+        description: "Part of the file",
+        content: { "audio/wav": { schema: z.string().openapi({ format: "binary" }) } },
+      },
+      304: { description: "Not modified" },
+      404: errorContent("No such clip, or it has no context recording"),
+      416: { description: "Range not satisfiable" },
+    },
+  }),
 };
 
 export function clipRoutes(
@@ -348,7 +401,11 @@ export function clipRoutes(
         ctx,
       );
       const retries = possibleRetries(db, rows, ctx);
-      const clips = rows.map((r) => toClip(r, retries));
+      const contexts = contextsOf(
+        db,
+        rows.map((r) => r.id),
+      );
+      const clips = rows.map((r) => toClip(r, retries, contexts.get(r.id) ?? null));
       return c.json({ clips, total, page: q.page, pageSize: q.pageSize }, 200);
     })
     .openapi(routes.summary, (c) => {
@@ -422,7 +479,7 @@ export function clipRoutes(
       });
       return c.json(
         {
-          clip: toClip(row, retries),
+          clip: toClip(row, retries, getContext(db, row.id)),
           newerId: newer,
           olderId: older,
           judges: { results, pending },
@@ -433,45 +490,65 @@ export function clipRoutes(
     .openapi(routes.audio, async (c) => {
       const row = getClipRow(db, c.req.valid("param").id);
       if (!row) return c.json(notFound, 404);
-      const file = blobs.file(row.audio_sha256);
-      const size = file.size;
-      const etag = `"sha256:${row.audio_sha256}"`;
-      const headers: Record<string, string> = {
-        "Content-Type": "audio/wav",
-        "Accept-Ranges": "bytes",
-        ETag: etag,
-        // Private: household audio must not sit in shared caches. Immutable:
-        // a clip's audio never changes.
-        "Cache-Control": "private, max-age=31536000, immutable",
-        "X-Content-Type-Options": "nosniff",
-      };
-      if (c.req.valid("query").download) {
-        const stamp = row.captured_at.replace(/[:.]/g, "-");
-        const device = db
-          .query<{ name: string }, [string]>("SELECT name FROM devices WHERE id = ?")
-          .get(row.device_id);
-        const name = `${device?.name ?? "clip"}-${stamp}.wav`.replace(/[^\w.-]+/g, "_");
-        headers["Content-Disposition"] = `attachment; filename="${name}"`;
+      const name = c.req.valid("query").download ? fileName(row, "") : null;
+      return sendWav(c, row.audio_sha256, name);
+    })
+    .openapi(routes.contextAudio, async (c) => {
+      const row = getClipRow(db, c.req.valid("param").id);
+      if (!row) return c.json(notFound, 404);
+      const sha256 = getContext(db, row.id)?.audio_sha256;
+      if (!sha256) {
+        return c.json({ error: "no_context", message: "No context recording." }, 404);
       }
-      if (c.req.header("If-None-Match") === etag) return c.body(null, 304, headers);
-
-      const range = parseRange(c.req.header("Range"), size);
-      if (range === "unsatisfiable") {
-        return c.body(null, 416, { ...headers, "Content-Range": `bytes */${size}` });
-      }
-      if (range) {
-        const [start, end] = range;
-        return c.body(await file.slice(start, end + 1).arrayBuffer(), 206, {
-          ...headers,
-          "Content-Range": `bytes ${start}-${end}/${size}`,
-          "Content-Length": String(end - start + 1),
-        });
-      }
-      return c.body(await file.arrayBuffer(), 200, {
-        ...headers,
-        "Content-Length": String(size),
-      });
+      const name = c.req.valid("query").download ? fileName(row, "-context") : null;
+      return sendWav(c, sha256, name);
     });
+
+  function fileName(row: ClipRow, suffix: string): string {
+    const stamp = row.captured_at.replace(/[:.]/g, "-");
+    const device = db
+      .query<{ name: string }, [string]>("SELECT name FROM devices WHERE id = ?")
+      .get(row.device_id);
+    return `${device?.name ?? "clip"}-${stamp}${suffix}.wav`.replace(/[^\w.-]+/g, "_");
+  }
+
+  // One stored WAV; `download` is the file name to save it under, if any.
+  async function sendWav(c: Context<ApiEnv>, sha256: string, download: string | null) {
+    const file = blobs.file(sha256);
+    if (!(await file.exists())) {
+      return c.json({ error: "audio_missing", message: "The audio file is missing." }, 404);
+    }
+    const size = file.size;
+    const etag = `"sha256:${sha256}"`;
+    const headers: Record<string, string> = {
+      "Content-Type": "audio/wav",
+      "Accept-Ranges": "bytes",
+      ETag: etag,
+      // Private: household audio must not sit in shared caches. Immutable:
+      // a clip's audio, and its context's, never changes.
+      "Cache-Control": "private, max-age=31536000, immutable",
+      "X-Content-Type-Options": "nosniff",
+    };
+    if (download) headers["Content-Disposition"] = `attachment; filename="${download}"`;
+    if (c.req.header("If-None-Match") === etag) return c.body(null, 304, headers);
+
+    const range = parseRange(c.req.header("Range"), size);
+    if (range === "unsatisfiable") {
+      return c.body(null, 416, { ...headers, "Content-Range": `bytes */${size}` });
+    }
+    if (range) {
+      const [start, end] = range;
+      return c.body(await file.slice(start, end + 1).arrayBuffer(), 206, {
+        ...headers,
+        "Content-Range": `bytes ${start}-${end}/${size}`,
+        "Content-Length": String(end - start + 1),
+      });
+    }
+    return c.body(await file.arrayBuffer(), 200, {
+      ...headers,
+      "Content-Length": String(size),
+    });
+  }
 }
 
 function toFilter(q: z.infer<typeof Filter>): ClipFilter {
@@ -542,6 +619,28 @@ function derivation(json: string | null): z.infer<typeof Clip>["derivation"] {
   };
 }
 
+function contextBody(c: ContextRow): z.infer<typeof ContextRecording> {
+  const ms = (samples: number | null) => (samples === null ? null : samples / 16);
+  const { clip_start_sample: start, clip_end_sample: end, total_samples: total } = c;
+  return {
+    status: c.audio_sha256 === null ? "not_saved" : "saved",
+    reason: c.reason,
+    audioOrigin: c.audio_origin,
+    audioUrl:
+      c.audio_sha256 === null
+        ? null
+        : `/api/v1/clips/${encodeURIComponent(c.clip_id)}/context/audio`,
+    audioSha256: c.audio_sha256,
+    durationMs: ms(total),
+    beforeMs: ms(start),
+    afterMs: total === null || end === null ? null : ms(total - end),
+    clipStartSample: start,
+    clipEndSample: end,
+    matchCorrelation: c.match_correlation,
+    matchPeakRatio: c.match_peak_ratio,
+  };
+}
+
 function retryClip(row: ClipListRow): RetryClip {
   return {
     id: row.id,
@@ -554,7 +653,11 @@ function retryClip(row: ClipListRow): RetryClip {
 }
 
 /** `retries`: possibleRetries() for the rows being sent. */
-function toClip(row: ClipListRow, retries: readonly RetryClip[]): z.infer<typeof Clip> {
+function toClip(
+  row: ClipListRow,
+  retries: readonly RetryClip[],
+  context: ContextRow | null,
+): z.infer<typeof Clip> {
   const meta = JSON.parse(row.source_meta_json) as Record<string, unknown>;
   const text = (v: unknown) => (typeof v === "string" ? v : null);
   const num = (v: unknown) => (typeof v === "number" ? v : null);
@@ -612,5 +715,6 @@ function toClip(row: ClipListRow, retries: readonly RetryClip[]): z.infer<typeof
       mismatch: row.mismatch,
     },
     implicitRetryMiss: implicitRetryMiss(retryClip(row), retries),
+    context: context && contextBody(context),
   };
 }
