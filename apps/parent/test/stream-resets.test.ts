@@ -103,6 +103,9 @@ describe("a stuck camera stream", () => {
   test("is switched off and on once, and comes back", async () => {
     const s = await setUp();
     expect((await s.body()).streamReset).toBeNull();
+    await s.patch({ rtsp: s.rtsp({ contextRecordings: true }) });
+    await until(s.connected);
+    const settings = (await s.body()).rtsp;
     await s.stuck();
     await s.t.streamResets.tick();
     expect(s.kiosk.writes).toEqual([OFF, ON]);
@@ -116,6 +119,9 @@ describe("a stuck camera stream", () => {
       attempts: 0,
       lastError: null,
     });
+    // Wakewright's own settings, context recordings among them, are untouched.
+    expect(settings.contextRecordings).toBe(true);
+    expect((await s.body()).rtsp).toEqual(settings);
     const log = s.lines.join("\n");
     expect(log).toContain("resetting the camera stream");
     expect(log).toContain("camera streaming is confirmed on");
