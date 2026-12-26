@@ -131,7 +131,10 @@ pymicro-features) is published for both.
   `alexa_v0.1+1`): a claim offers one version per judge, and every wake
   word's model is pinned in one release or commit anyway.
 - Two-word wake words are offered in both spellings (`hey jarvis`,
-  `hey_jarvis`), because the parent matches the clip's wake word exactly.
+  `hey_jarvis`), because the parent matched the clip's wake word exactly.
+  Since then the parent compares names by their letters and digits, so
+  `Alexa +` and `Alexa .` are judged as `alexa`; both spellings are still
+  offered, for older parents.
 - `WAKEWRIGHT_WORKER__BATCH` (claim `max`, 1 to 32),
   `WAKEWRIGHT_WORKER__WAIT_SECONDS`, `WAKEWRIGHT_WORKER__JUDGES`,
   `WAKEWRIGHT_WORKER__LOG_FORMAT` and `WAKEWRIGHT_WORKER__LOG_LEVEL` were

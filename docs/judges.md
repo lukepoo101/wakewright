@@ -27,6 +27,11 @@ decision behind it is [ADR 0019](adr/0019-configurable-weighted-judges.md).
   optional daily limit and an on/off switch. You can have several judges
   of one type, for example two cloud models.
 
+A wake word model judges the clips of the wake words it was made for. Only
+the letters and digits of a clip's wake word count: `Alexa +`, `Alexa .` and
+`alexa` are the same, and so are `hey_jarvis` and `hey jarvis`, but `Alexa 2`
+is a different wake word.
+
 The three judges every earlier release ran are set up for you: Speech to
 text (Parakeet, weight 1.0), openWakeWord (0.3) and microWakeWord (0.3).
 

@@ -548,6 +548,74 @@ describe("weighted outcome", () => {
     expect(pending).toEqual({ microwakeword: "waiting", openwakeword: "no_model", stt: "waiting" });
   });
 
+  test("a clip named with punctuation gets the judges it lacks, and keeps its verdicts", async () => {
+    const t = await judged();
+    const rename = (id: string, name: string) =>
+      t.db.query("UPDATE clips SET wake_word = ? WHERE id = ?").run(name, id);
+    const rows = () =>
+      t.db
+        .query<{ clip_id: string; instance_id: string }, []>(
+          "SELECT * FROM judge_results ORDER BY clip_id, instance_id, judged_at",
+        )
+        .all();
+    // Every clip is judged by all the judges that cover it.
+    for (const job of await t.claim(ALL, { max: 32 })) {
+      const results = job.judges.map((j) =>
+        t.result(ALL.find((o) => o.id === j.type) as typeof STT, "yes"),
+      );
+      expect((await t.answer(job, results)).status).toBe(204);
+    }
+    // Two of them as if saved before punctuation was ignored: only the
+    // judge for any wake word answered.
+    const alexa = t.db
+      .query<{ id: string }, []>(
+        "SELECT id FROM clips WHERE wake_word = 'alexa' ORDER BY captured_at DESC, id DESC",
+      )
+      .all()
+      .map((r) => r.id);
+    const [plus, dot, other] = alexa as [string, string, string];
+    rename(plus, "Alexa +");
+    rename(dot, "Alexa .");
+    rename(other, "Alexa 2");
+    for (const id of [plus, dot, other]) {
+      t.db.query("DELETE FROM judge_results WHERE clip_id = ? AND type <> 'stt'").run(id);
+    }
+    const before = rows();
+
+    const detail = async (id: string) => (await t.request(`/api/v1/clips/${id}`)).json();
+    const reasons = async (id: string) =>
+      Object.fromEntries(
+        (await detail(id)).judges.pending.map((p: { judgeId: string; reason: string }) => [
+          p.judgeId,
+          p.reason,
+        ]),
+      );
+    for (const id of [plus, dot]) {
+      expect((await detail(id)).clip.judging.outcome).toBe("waiting");
+      expect(await reasons(id)).toEqual({ microwakeword: "waiting", openwakeword: "waiting" });
+    }
+    expect(await reasons(other)).toEqual({ microwakeword: "no_model", openwakeword: "no_model" });
+    expect((await (await t.request("/api/v1/judging")).json()).waiting).toBe(2);
+
+    // Only those two are leased, for the two missing judges, under the
+    // name the device gave.
+    const jobs = await t.claim(ALL, { max: 32 });
+    expect(jobs.map((j) => [j.clipId, j.wakeWord, judgeIds(j)?.sort()])).toEqual([
+      [plus, "Alexa +", ["microwakeword", "openwakeword"]],
+      [dot, "Alexa .", ["microwakeword", "openwakeword"]],
+    ]);
+    for (const job of jobs) {
+      const answers = [t.result(OWW, "yes"), t.result(MWW, "no")];
+      expect((await t.answer(job, answers)).status).toBe(204);
+    }
+    expect(await t.claim(ALL, { max: 32 })).toEqual([]);
+    expect((await detail(plus)).judges.pending).toEqual([]);
+    // Nothing already stored was run again or changed.
+    const after = rows();
+    expect(after).toHaveLength(before.length + 4);
+    for (const row of before) expect(after).toContainEqual(row);
+  });
+
   test("Home counts clips waiting for the judges recent workers offer", async () => {
     const t = await judged();
     // No worker has connected yet: every unjudged clip waits.
