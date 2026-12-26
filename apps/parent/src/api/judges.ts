@@ -6,6 +6,7 @@ import { SETTING_TYPES, type SettingValue } from "../judge-settings.ts";
 import { DAILY_LIMIT_MAX, type JudgeFailure, type Judges, NAME_MAX } from "../judges.ts";
 import type { Judging } from "../judging.ts";
 import { DEFAULT_RULE, DEFAULT_WEIGHT, MAX_WEIGHT } from "../outcome.ts";
+import { coversWakeWord } from "../wake-words.ts";
 import { type ApiEnv, errorContent, newApi } from "./common.ts";
 
 // The Judges page, /api/v1/judges (ADR 0019): the judge types workers offer
@@ -414,7 +415,7 @@ function newestClipFor(db: Database, judges: Judges, typeId: string): string | n
       "SELECT id, wake_word FROM clips ORDER BY captured_at DESC, id DESC LIMIT 200",
     )
     .all();
-  const covered = rows.find((r) => words === null || words.includes(r.wake_word.toLowerCase()));
+  const covered = rows.find((r) => coversWakeWord(words, r.wake_word));
   return (covered ?? rows[0])?.id ?? null;
 }
 

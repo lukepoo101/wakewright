@@ -296,7 +296,7 @@
               "maxLength": 64
             },
             "maxItems": 200,
-            "description": "The wake words this type has a model for, or null for any wake word.",
+            "description": "The wake words this type has a model for, or null for any wake word. A clip's wake word matches whatever its case, punctuation and spacing: `Alexa +` is `alexa`, `hey_jarvis` is `hey jarvis`.",
             "example": null
           },
           "settings": {

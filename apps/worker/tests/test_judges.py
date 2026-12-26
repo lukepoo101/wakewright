@@ -17,7 +17,15 @@ from wakewright_worker.models import ModelCache
 
 @pytest.mark.parametrize(
     ("raw", "normal"),
-    [("Alexa", "alexa"), ("hey_jarvis", "hey jarvis"), ("Hey  Jarvis!", "hey jarvis"), ("", "")],
+    [
+        ("Alexa", "alexa"),
+        ("hey_jarvis", "hey jarvis"),
+        ("Hey  Jarvis!", "hey jarvis"),
+        ("", ""),
+        ("Alexa +", "alexa"),
+        ("Alexa .", "alexa"),
+        ("Alexa 2", "alexa 2"),
+    ],
 )
 def test_normalise_wake_word(raw: str, normal: str) -> None:
     assert normalise_wake_word(raw) == normal

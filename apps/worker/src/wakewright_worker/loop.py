@@ -516,9 +516,10 @@ def offer(t: JudgeType) -> TypeOffer:
 
 
 def spellings(wake_words: frozenset[str] | None) -> list[str] | None:
-    """The wake words to offer. The parent matches a clip's wake word,
-    lowercased, exactly, and devices write two-word wake words with a space
-    or an underscore ("hey jarvis", "hey_jarvis"), so offer both."""
+    """The wake words to offer. Devices write two-word wake words with a
+    space or an underscore ("hey jarvis", "hey_jarvis"). The parent ignores
+    the difference, but parents up to 0.8 matched the name exactly, so offer
+    both."""
     if wake_words is None:
         return None
     return sorted({form for w in wake_words for form in (w, w.replace(" ", "_"))})

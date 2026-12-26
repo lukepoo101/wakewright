@@ -580,6 +580,23 @@ describe("judges in the API", () => {
     ).toBe("expired");
   });
 
+  test("a test picks the newest clip its type covers, whatever the name's punctuation", async () => {
+    const t = await parent();
+    const model = { ...CLOUD, id: "model", kind: "wake_word_model", wakeWords: ["alexa"] };
+    await t.claim("w1", [model]);
+    const judge = await t.addCloud({ name: "Model", type: "model" });
+    const ids = t.db
+      .query<{ id: string }, []>("SELECT id FROM clips ORDER BY captured_at DESC, id DESC")
+      .all()
+      .map((r) => r.id);
+    t.db.query("UPDATE clips SET wake_word = 'other'").run();
+    t.db.query("UPDATE clips SET wake_word = 'Alexa +' WHERE id = ?").run(ids[1] as string);
+    const { test: started } = await (
+      await t.request(`/api/v1/judges/${judge.id}/test`, { json: {} })
+    ).json();
+    expect(started.clipId).toBe(ids[1]);
+  });
+
   test("a listening judge: offered over protocol 3, weight 0.5, its note on the clip page", async () => {
     const t = await parent();
     await t.claim("w1", [STT, LISTENING], 1, 3);

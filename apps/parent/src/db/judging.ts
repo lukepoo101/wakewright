@@ -1,5 +1,6 @@
 import type { Database } from "bun:sqlite";
 import { EPSILON, type Outcome, type OutcomeRule } from "../outcome.ts";
+import { coversWakeWord } from "../wake-words.ts";
 
 // Judge results, leases and the weighted outcome in SQL (migrations 0003 to
 // 0005, ADRs 0016 and 0019). Judges and their types are in judges.ts,
@@ -58,8 +59,11 @@ export interface Runnable {
   type: string;
   version: string;
   fingerprint: string;
-  /** Lower-case wake words its type has a model for; null for any. */
-  wakeWords: string[] | null;
+  /**
+   * The wake words of stored clips it covers, as the clips name them
+   * (coveredNames); null for any.
+   */
+  clipWords: string[] | null;
 }
 
 export type Mismatch = "false_wake" | "missed_wake";
@@ -70,9 +74,23 @@ export interface OutcomeContext {
   runnable: readonly Runnable[];
 }
 
+/**
+ * Of the wake words stored clips have, those a type offering `wakeWords`
+ * covers: matching names needs more than SQLite's string functions, and
+ * clips have only a few different ones.
+ */
+export function coveredNames(db: Database, wakeWords: string[] | null): string[] | null {
+  if (wakeWords === null) return null;
+  return db
+    .query<{ wake_word: string }, []>("SELECT DISTINCT wake_word FROM clips")
+    .all()
+    .map((r) => r.wake_word)
+    .filter((name) => coversWakeWord(wakeWords, name));
+}
+
 function runnableJson(runnable: readonly Runnable[]): string {
   return JSON.stringify(
-    runnable.map((r) => ({ i: r.instance, v: r.version, f: r.fingerprint, w: r.wakeWords })),
+    runnable.map((r) => ({ i: r.instance, v: r.version, f: r.fingerprint, w: r.clipWords })),
   );
 }
 
@@ -81,7 +99,7 @@ function runnableJson(runnable: readonly Runnable[]): string {
 const RUNNABLE_MISSING = `
   (json_extract(r.value, '$.w') IS NULL
     OR EXISTS (SELECT 1 FROM json_each(json_extract(r.value, '$.w')) w
-               WHERE w.value = lower(c.wake_word)))
+               WHERE w.value = c.wake_word))
   AND NOT EXISTS (
     SELECT 1 FROM judge_results x
     WHERE x.clip_id = c.id AND x.instance_id = json_extract(r.value, '$.i')

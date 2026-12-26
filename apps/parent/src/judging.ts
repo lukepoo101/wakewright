@@ -22,6 +22,7 @@ import {
 import {
   countUnjudged,
   countWaiting,
+  coveredNames,
   deleteExpiredLeases,
   deleteLease,
   findWork,
@@ -43,6 +44,7 @@ import type { SettingValue } from "./judge-settings.ts";
 import type { JudgeTypeInfo, Judges } from "./judges.ts";
 import type { Logger } from "./log.ts";
 import type { SliceJob } from "./prewake.ts";
+import { coversWakeWord } from "./wake-words.ts";
 import { routedTypes, toRecord, type WorkerIdentity, type WorkerRecord } from "./workers.ts";
 
 // Judging: workers claim clips to judge over /api/worker/v1 (api/worker.ts)
@@ -444,7 +446,6 @@ export class Judging {
     const results = latestResults(this.db, clipId);
     const states = this.judgeStates(workers);
     const types = new Map(this.judges.types().map((t) => [t.id, t]));
-    const word = clip.wake_word.toLowerCase();
     const pending: { instance: string; reason: PendingReason }[] = [];
     for (const row of listInstances(this.db)) {
       if (!row.enabled) continue;
@@ -455,7 +456,7 @@ export class Judging {
         latest.fingerprint === row.fingerprint &&
         (type === undefined || latest.version === type.version);
       if (current) continue;
-      const reason = pendingReason(row, type, states.get(row.id), word);
+      const reason = pendingReason(row, type, states.get(row.id), clip.wake_word);
       pending.push({
         instance: row.id,
         reason: latest !== undefined && reason === "waiting" ? "rejudging" : reason,
@@ -497,7 +498,7 @@ export class Judging {
           worker: w.name,
           type: t.id,
           version: t.version,
-          wakeWords: t.wakeWords?.map((x) => x.toLowerCase()) ?? null,
+          wakeWords: t.wakeWords,
         });
       }
     }
@@ -520,7 +521,7 @@ export class Judging {
           type: row.type,
           version: o.version,
           fingerprint: row.fingerprint,
-          wakeWords: o.wakeWords,
+          clipWords: coveredNames(this.db, o.wakeWords),
         };
         out.set(JSON.stringify(r), r);
       }
@@ -552,7 +553,7 @@ export class Judging {
         type: row.type,
         version: t.version,
         fingerprint: row.fingerprint,
-        wakeWords: t.wakeWords?.map((w) => w.toLowerCase()) ?? null,
+        clipWords: coveredNames(this.db, t.wakeWords),
       });
     }
     return { runnable, remaining };
@@ -799,7 +800,7 @@ function pendingReason(
   state: JudgeState | undefined,
   wakeWord: string,
 ): PendingReason {
-  if (type?.wakeWords && !type.wakeWords.includes(wakeWord)) return "no_model";
+  if (type && !coversWakeWord(type.wakeWords, wakeWord)) return "no_model";
   if (row.weight <= 0) return "not_counted";
   switch (state?.health) {
     case "failing":

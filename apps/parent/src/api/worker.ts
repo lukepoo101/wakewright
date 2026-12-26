@@ -111,7 +111,8 @@ const OfferedType = z
         "True when the type sends clips to a service outside the worker; the UI warns before such a judge is turned on.",
     }),
     wakeWords: z.array(z.string().min(1).max(64)).max(200).nullable().openapi({
-      description: "The wake words this type has a model for, or null for any wake word.",
+      description:
+        "The wake words this type has a model for, or null for any wake word. A clip's wake word matches whatever its case, punctuation and spacing: `Alexa +` is `alexa`, `hey_jarvis` is `hey jarvis`.",
       example: null,
     }),
     settings: z
