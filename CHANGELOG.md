@@ -7,6 +7,14 @@ the pull requests merged since the last release; see
 [Semantic Versioning](https://semver.org); before 1.0, a minor release may
 break things and says how to upgrade.
 
+## 0.8.1 - 2026-12-26
+
+### Fixes
+
+- Judge clips whose wake word name has punctuation by @lukepoo101 in https://github.com/lukepoo101/wakewright/pull/66
+
+**Full Changelog**: https://github.com/lukepoo101/wakewright/compare/v0.8.0...v0.8.1
+
 ## 0.8.0 - 2026-12-25
 
 ### New features
